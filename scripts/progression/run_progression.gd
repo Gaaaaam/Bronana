@@ -1,6 +1,7 @@
 extends RefCounted
 
 const UpgradeItem = preload("res://scripts/progression/upgrade_item.gd")
+const GearTier = preload("res://scripts/progression/gear_tier.gd")
 const GRAFT_STRAP: UpgradeItem = preload("res://resources/upgrades/graft_strap.tres")
 const CATALOG: Array[UpgradeItem] = [
     preload("res://resources/upgrades/whetstone.tres"),
@@ -36,14 +37,23 @@ func gain_xp(amount: int) -> int:
     return gained_levels
 
 ## Drafts three distinct items for the oldest pending upgrade.
-func roll_options(needs_banana: bool) -> void:
+func roll_options(wave: int, needs_banana: bool) -> void:
     if pending_upgrades <= 0 or not options.is_empty():
         return
+    options = draw_items(CHOICE_COUNT, wave, needs_banana)
+
+## Picks distinct item types at wave-appropriate tiers for upgrades or the store.
+static func draw_items(count: int, wave: int, needs_banana: bool) -> Array[UpgradeItem]:
     var pool := CATALOG.duplicate()
     pool.shuffle()
-    options.assign(pool.slice(0, CHOICE_COUNT))
-    if needs_banana and not options.has(GRAFT_STRAP):
-        options[CHOICE_COUNT - 1] = GRAFT_STRAP
+    var selected := pool.slice(0, count)
+    if needs_banana and GRAFT_STRAP not in selected:
+        selected[count - 1] = GRAFT_STRAP
+    var draws: Array[UpgradeItem] = []
+    for item: UpgradeItem in selected:
+        var tier := 1 if needs_banana and item == GRAFT_STRAP else GearTier.roll(wave)
+        draws.append(item.at_tier(tier) as UpgradeItem)
+    return draws
 
 ## Applies a currently offered item and consumes exactly one pending upgrade.
 func choose(item: UpgradeItem) -> bool:

@@ -6,5 +6,4 @@
 script = ExtResource("1")
 stat = 1
 title = "回旋簧"
-amount = 12
-accent = Color(0.96, 0.77, 0.37, 1)
+base_amount = 12

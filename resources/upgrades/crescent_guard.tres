@@ -6,5 +6,4 @@
 script = ExtResource("1")
 stat = 3
 title = "弯月护手"
-amount = 12
-accent = Color(0.94, 0.68, 0.45, 1)
+base_amount = 12

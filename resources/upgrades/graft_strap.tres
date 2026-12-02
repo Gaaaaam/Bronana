@@ -6,6 +6,5 @@
 script = ExtResource("1")
 stat = 4
 title = "接穗绑带"
-amount = 1
-shop_price = 5
-accent = Color(0.90, 0.79, 0.46, 1)
+base_amount = 1
+base_price = 5

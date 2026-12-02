@@ -31,6 +31,13 @@ func equip(weapon: Weapon) -> bool:
     slots.append(EquippedWeapon.new(weapon))
     return true
 
+## Replaces the explicitly selected weapon. The new weapon starts ready.
+func replace_weapon(index: int, weapon: Weapon) -> bool:
+    if index < 0 or index >= slots.size():
+        return false
+    slots[index] = EquippedWeapon.new(weapon)
+    return true
+
 ## Advances weapon clocks and fires each ready weapon at its nearest living target.
 func tick(delta: float, origin: Vector2, enemies: Array[Enemy], enabled: bool) -> void:
     for slot in slots:

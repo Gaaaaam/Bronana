@@ -4,6 +4,7 @@ const Weapon = preload("res://scripts/weapons/weapon_definition.gd")
 const Arsenal = preload("res://scripts/weapons/auto_arsenal.gd")
 const Progression = preload("res://scripts/progression/run_progression.gd")
 const Item = preload("res://scripts/progression/upgrade_item.gd")
+const GearTier = preload("res://scripts/progression/gear_tier.gd")
 const STARTERS: Array[Weapon] = [
     preload("res://resources/weapons/orchard_blade.tres"),
     preload("res://resources/weapons/vine_spear.tres"),
@@ -17,47 +18,54 @@ class Offer:
     var weapon: Weapon
     var item: Item
     var price: int
+    var tier: int
     var sold := false
 
     func _init(product: Resource) -> void:
         if product is Weapon:
             weapon = product
             price = weapon.price
+            tier = weapon.tier
         else:
             item = product
             price = item.shop_price
+            tier = item.tier
 
 var meat := 0
 var offers: Array[Offer] = []
 
 ## Rolls two weapon and two item offers, reserving a graft strap if stranded.
-func open(needs_banana: bool) -> void:
+func open(wave: int, needs_banana: bool) -> void:
     offers.clear()
     var weapons := STARTERS.duplicate()
     weapons.append(DURIAN_MAUL)
     weapons.shuffle()
-    var items := Progression.CATALOG.duplicate()
-    items.shuffle()
-    if needs_banana and Progression.GRAFT_STRAP not in items.slice(0, 2):
-        items[1] = Progression.GRAFT_STRAP
     for index in range(2):
-        offers.append(Offer.new(weapons[index]))
-    for index in range(2):
-        offers.append(Offer.new(items[index]))
+        offers.append(Offer.new(weapons[index].at_tier(GearTier.roll(wave))))
+    for item in Progression.draw_items(2, wave, needs_banana):
+        offers.append(Offer.new(item))
 
 ## Reports the current reason a product can or cannot be purchased.
 func status(offer: Offer, arsenal: Arsenal) -> Status:
     if offer.sold:
         return Status.SOLD
+    if meat < offer.price:
+        return Status.NO_FUNDS
     if offer.weapon != null and arsenal.slots.size() >= Arsenal.SLOT_COUNT:
         return Status.FULL
-    return Status.AVAILABLE if meat >= offer.price else Status.NO_FUNDS
+    return Status.AVAILABLE
 
-## Equips or applies an unsold product and debits the wallet on success.
-func buy(offer: Offer, arsenal: Arsenal, progression: Progression) -> bool:
-    if not offers.has(offer) or status(offer, arsenal) != Status.AVAILABLE:
+## Buys an unsold offer. A full loadout needs an explicit replacement slot.
+func buy(offer: Offer, arsenal: Arsenal, progression: Progression, replace_slot: int = -1) -> bool:
+    if not offers.has(offer):
         return false
-    if offer.weapon != null:
+    var available := status(offer, arsenal)
+    if available == Status.FULL:
+        if not arsenal.replace_weapon(replace_slot, offer.weapon):
+            return false
+    elif available != Status.AVAILABLE or replace_slot != -1:
+        return false
+    elif offer.weapon != null:
         if not arsenal.equip(offer.weapon):
             return false
     else:

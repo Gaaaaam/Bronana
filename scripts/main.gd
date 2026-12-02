@@ -14,6 +14,8 @@ const Weapon = preload("res://scripts/weapons/weapon_definition.gd")
 const AutoArsenal = preload("res://scripts/weapons/auto_arsenal.gd")
 const ArsenalMenu = preload("res://scripts/ui/arsenal_menu.gd")
 const WeaponSlots = preload("res://scripts/ui/weapon_slots.gd")
+const GearTier = preload("res://scripts/progression/gear_tier.gd")
+const GearCard = preload("res://scripts/ui/gear_card_style.gd")
 const Stat = UpgradeItem.Stat
 
 const POISON_BANANA_TEXTURE: Texture2D = preload("res://assets/art/characters/banana_poison_bait_v1.png")
@@ -74,6 +76,7 @@ var game_over: bool = false
 var reward_screen: bool = false
 var starter_screen := true
 var shop_screen := false
+var replacement_offer: BananaShop.Offer
 var round_complete: bool = false
 var resource_error_reported: bool = false
 
@@ -306,6 +309,8 @@ func _create_ui() -> void:
     arsenal_menu.z_index = 3
     arsenal_menu.starter_selected.connect(_select_starting_weapon)
     arsenal_menu.offer_selected.connect(_buy_offer)
+    arsenal_menu.replacement_requested.connect(_replace_weapon)
+    arsenal_menu.replacement_cancelled.connect(_cancel_replacement)
     arsenal_menu.continued.connect(_leave_shop)
     hud.add_child(arsenal_menu)
 
@@ -601,35 +606,22 @@ func _finish_stage() -> void:
     _show_upgrade_choices()
 
 func _show_upgrade_choices() -> void:
-    progression.roll_options(stranded)
+    progression.roll_options(current_stage, stranded)
     var upgrade_level := progression.level - progression.pending_upgrades + 1
     reward_title.text = "等级 %d · 选择一件道具" % upgrade_level
     reward_subtitle.text = "第 %d 局完成　·　本局击杀 %d 只\n待选升级 %d 次" % [current_stage, stage_kills, progression.pending_upgrades]
     for i in range(progression.options.size()):
         var item := progression.options[i]
         var button := Button.new()
-        button.text = "%s\n%s" % [item.title, item.describe()]
+        button.text = "%s · %s\n%s" % [GearTier.label(item.tier), item.title, item.describe()]
         button.position = Vector2(185 + i * 267, 270)
         button.size = Vector2(248, 116)
         button.z_index = 2
         button.add_theme_font_size_override("font_size", 18)
-        button.add_theme_color_override("font_color", Color("#fff1c4"))
-        button.add_theme_color_override("font_hover_color", Color("#ffffff"))
-        button.add_theme_color_override("font_pressed_color", Color("#ffffff"))
-        button.add_theme_stylebox_override("normal", _reward_button_style(Color("#44251c").lerp(item.accent, 0.09), item.accent))
-        button.add_theme_stylebox_override("hover", _reward_button_style(Color("#683c29").lerp(item.accent, 0.15), item.accent.lightened(0.25)))
-        button.add_theme_stylebox_override("pressed", _reward_button_style(Color("#3f2117"), item.accent))
+        GearCard.apply(button, item.tier)
         button.pressed.connect(_choose_upgrade.bind(item, upgrade_level))
         hud.add_child(button)
         reward_buttons.append(button)
-
-func _reward_button_style(fill: Color, border: Color) -> StyleBoxFlat:
-    var style := StyleBoxFlat.new()
-    style.bg_color = fill
-    style.border_color = border
-    style.set_border_width_all(2)
-    style.set_corner_radius_all(9)
-    return style
 
 func _choose_upgrade(item: UpgradeItem, upgrade_level: int) -> void:
     if not reward_screen or upgrade_level != progression.level - progression.pending_upgrades + 1:
@@ -666,13 +658,31 @@ func _open_shop() -> void:
     reward_subtitle.hide()
     stats_panel.hide()
     shop_screen = true
-    shop.open(stranded)
+    shop.open(current_stage, stranded)
     arsenal_menu.show_shop(current_stage, current_stage == ROUND_LENGTH, shop, arsenal)
     _update_hud()
 
 func _buy_offer(offer: BananaShop.Offer) -> void:
-    if not shop_screen or not shop.buy(offer, arsenal, progression):
+    if not shop_screen or not shop.offers.has(offer):
         return
+    if shop.status(offer, arsenal) == BananaShop.Status.FULL:
+        replacement_offer = offer
+        arsenal_menu.show_replacement(offer)
+        return
+    _purchase_offer(offer)
+
+func _replace_weapon(index: int) -> void:
+    if replacement_offer != null:
+        _purchase_offer(replacement_offer, index)
+
+func _cancel_replacement() -> void:
+    replacement_offer = null
+    arsenal_menu.show_replacement(null)
+
+func _purchase_offer(offer: BananaShop.Offer, replace_slot: int = -1) -> void:
+    if not shop_screen or not shop.buy(offer, arsenal, progression, replace_slot):
+        return
+    _cancel_replacement()
     if offer.item != null:
         _apply_item_effects(offer.item)
     weapon_slots.show_loadout(arsenal)
@@ -682,6 +692,7 @@ func _buy_offer(offer: BananaShop.Offer) -> void:
 func _leave_shop() -> void:
     if not shop_screen:
         return
+    _cancel_replacement()
     shop_screen = false
     shop.offers.clear()
     arsenal_menu.hide()

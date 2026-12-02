@@ -80,9 +80,18 @@ func _test_shop() -> void:
         game.arsenal.equip(Shop.STARTERS[0])
     game.arsenal_menu.refresh_shop(game.shop, game.arsenal)
     var remaining := game.shop.meat
-    _check(game.arsenal_menu.offer_buttons[1].disabled, "full weapon slots disable the remaining weapon")
+    var replacement := game.shop.offers[1]
+    var previous_weapon := game.arsenal.slots[4].definition
     game.arsenal_menu.offer_buttons[1].pressed.emit()
-    _check(game.arsenal.slots.size() == 6 and game.shop.meat == remaining, "a full arsenal does not debit money")
+    _check(game.replacement_offer == replacement and game.arsenal_menu.loadout.selectors[4].visible and game.shop.meat == remaining, "a full arsenal presents a slot choice before taking money")
+    game.arsenal_menu.replacement_cancel_button.pressed.emit()
+    _check(game.replacement_offer == null and game.arsenal.slots[4].definition == previous_weapon and game.shop.meat == remaining, "cancelling replaces nothing and costs nothing")
+    game.arsenal_menu.offer_buttons[1].pressed.emit()
+    game._replace_weapon(6)
+    _check(game.replacement_offer == replacement and game.shop.meat == remaining, "an invalid replacement slot costs nothing")
+    game.arsenal_menu.loadout.selectors[4].pressed.emit()
+    remaining -= replacement.price
+    _check(game.replacement_offer == null and game.arsenal.slots.size() == 6 and game.shop.meat == remaining and game.arsenal.slots[4].definition == replacement.weapon, "confirming a slot replaces exactly one weapon and debits once")
     var item := game.shop.offers[2]
     game.arsenal_menu.offer_buttons[2].pressed.emit()
     _check(item.sold and game.shop.meat == remaining - item.price and game.progression.bonus(item.item.stat) == item.item.amount and game.progression.pending_upgrades == 0, "buying a stat item upgrades without consuming a level")

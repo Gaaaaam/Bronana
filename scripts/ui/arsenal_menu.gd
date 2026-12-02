@@ -5,6 +5,8 @@ const Weapon = preload("res://scripts/weapons/weapon_definition.gd")
 const Arsenal = preload("res://scripts/weapons/auto_arsenal.gd")
 const WeaponSlots = preload("res://scripts/ui/weapon_slots.gd")
 const Art = preload("res://scripts/weapons/weapon_art.gd")
+const GearTier = preload("res://scripts/progression/gear_tier.gd")
+const GearCard = preload("res://scripts/ui/gear_card_style.gd")
 const GOLD := Color("#f6ce80")
 const TEXT := Color("#fff4de")
 const MUTED := Color("#dbbca3")
@@ -12,6 +14,8 @@ const GREEN := Color("#9be0a5")
 
 signal starter_selected(weapon: Weapon)
 signal offer_selected(offer: Shop.Offer)
+signal replacement_requested(index: int)
+signal replacement_cancelled
 signal continued
 
 var starter_buttons: Array[Button] = []
@@ -19,6 +23,8 @@ var offer_buttons: Array[Button] = []
 var continue_button: Button
 var wallet_label: Label
 var loadout: WeaponSlots
+var replacement_label: Label
+var replacement_cancel_button: Button
 
 ## Shows the starting weapon selection and waits for one choice.
 func show_starters() -> void:
@@ -27,8 +33,8 @@ func show_starters() -> void:
     _label("靠近敌人时，装备的武器会自动攻击。", Vector2(144, 207), 19, MUTED)
     for index in range(Shop.STARTERS.size()):
         var weapon := Shop.STARTERS[index]
-        var button := _card(Vector2(142 + index * 296, 268), Vector2(276, 154), Art.icon(weapon.pattern), GOLD)
-        button.text = "%s\n%s" % [weapon.title, weapon.describe()]
+        var button := _card(Vector2(142 + index * 296, 268), Vector2(276, 154), Art.icon(weapon.pattern), weapon.tier)
+        button.text = "%s · %s\n%s" % [GearTier.label(weapon.tier), weapon.title, weapon.describe()]
         button.pressed.connect(starter_selected.emit.bind(weapon))
         starter_buttons.append(button)
 
@@ -44,18 +50,23 @@ func show_shop(stage: int, final_stage: bool, shop: Shop, arsenal: Arsenal) -> v
     for index in range(shop.offers.size()):
         var offer := shop.offers[index]
         var icon_index := Art.PASSIVE_ICON
-        var accent := offer.item.accent if offer.item != null else GOLD
         if offer.weapon != null:
             icon_index = offer.weapon.pattern
         var card_position := Vector2(112 + (index % 2) * 472, 174 if index < 2 else 310)
-        var card := _card(card_position, Vector2(456, 100), Art.icon(icon_index), accent)
+        var card := _card(card_position, Vector2(456, 100), Art.icon(icon_index), offer.tier)
         card.pressed.connect(offer_selected.emit.bind(offer))
         offer_buttons.append(card)
     _label("武器栏", Vector2(112, 445), 16, MUTED)
     loadout = WeaponSlots.new()
     loadout.position = Vector2(112, 473)
     add_child(loadout)
-    continue_button = _card(Vector2(779, 541), Vector2(261, 55), null, GOLD)
+    loadout.slot_selected.connect(replacement_requested.emit)
+    replacement_label = _label("", Vector2(112, 519), 17, TEXT)
+    replacement_cancel_button = _card(Vector2(112, 554), Vector2(133, 39), null, 1)
+    replacement_cancel_button.text = "取消替换"
+    replacement_cancel_button.pressed.connect(replacement_cancelled.emit)
+    show_replacement(null)
+    continue_button = _card(Vector2(779, 541), Vector2(261, 55), null, 1)
     continue_button.text = "完成本轮" if final_stage else "开始下一局"
     continue_button.pressed.connect(continued.emit)
     refresh_shop(shop, arsenal)
@@ -74,9 +85,19 @@ func refresh_shop(shop: Shop, arsenal: Arsenal) -> void:
         match status:
             Shop.Status.SOLD: price = "已购入"
             Shop.Status.NO_FUNDS: price += " · 余额不足"
-            Shop.Status.FULL: price = "武器栏已满"
-        card.text = "%s\n%s\n%s" % [title, detail, price]
-        card.disabled = status != Shop.Status.AVAILABLE
+            Shop.Status.FULL: price += " · 可替换一栏"
+        card.text = "%s · %s\n%s\n%s" % [GearTier.label(offer.tier), title, detail, price]
+        card.disabled = status == Shop.Status.SOLD or status == Shop.Status.NO_FUNDS
+
+## Prompts for a slot before spending money on a full-loadout weapon purchase.
+func show_replacement(offer: Shop.Offer) -> void:
+    var choosing := offer != null
+    loadout.set_replacement_enabled(choosing)
+    replacement_label.visible = choosing
+    replacement_cancel_button.visible = choosing
+    if choosing:
+        replacement_label.text = "点选要换下的武器栏 · %s %s · %d 块猴子肉" % [GearTier.label(offer.tier), offer.weapon.title, offer.price]
+        replacement_label.add_theme_color_override("font_color", GearTier.color(offer.tier))
 
 func _reset_view() -> void:
     for child in get_children():
@@ -109,7 +130,7 @@ func _texture(texture: Texture2D, anchor: Vector2, dimensions: Vector2) -> void:
     control.mouse_filter = Control.MOUSE_FILTER_IGNORE
     add_child(control)
 
-func _card(anchor: Vector2, dimensions: Vector2, icon: Texture2D, border: Color) -> Button:
+func _card(anchor: Vector2, dimensions: Vector2, icon: Texture2D, tier: int) -> Button:
     var button := Button.new()
     button.position = anchor
     button.size = dimensions
@@ -119,23 +140,6 @@ func _card(anchor: Vector2, dimensions: Vector2, icon: Texture2D, border: Color)
         button.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
         button.add_theme_constant_override("icon_max_width", 74)
     button.add_theme_font_size_override("font_size", 17)
-    button.add_theme_color_override("font_color", TEXT)
-    button.add_theme_color_override("font_hover_color", Color.WHITE)
-    button.add_theme_color_override("font_pressed_color", TEXT)
-    button.add_theme_color_override("font_disabled_color", MUTED)
-    button.add_theme_stylebox_override("normal", _style(Color("#4d3024"), border))
-    button.add_theme_stylebox_override("hover", _style(Color("#69442f"), border.lightened(0.2)))
-    button.add_theme_stylebox_override("pressed", _style(Color("#362119"), border))
-    button.add_theme_stylebox_override("disabled", _style(Color("#37271e"), Color("#775b45")))
+    GearCard.apply(button, tier)
     add_child(button)
     return button
-
-func _style(fill: Color, border: Color) -> StyleBoxFlat:
-    var style := StyleBoxFlat.new()
-    style.bg_color = fill
-    style.border_color = border
-    style.set_border_width_all(2)
-    style.set_corner_radius_all(8)
-    style.content_margin_left = 12
-    style.content_margin_right = 12
-    return style
