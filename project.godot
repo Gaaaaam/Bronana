@@ -1,0 +1,26 @@
+; Engine configuration file.
+; Bronana vertical slice
+config_version=5
+
+[application]
+config/name="Bronana"
+run/main_scene="res://scenes/main.tscn"
+
+[display]
+
+window/size/viewport_width=1152
+window/size/viewport_height=648
+window/size/window_width_override=1152
+window/size/window_height_override=648
+window/stretch/mode="canvas_items"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.05, 0.03, 0.02, 1)
+textures/default_filters/use_nearest_mipmap_filter=false
+
+[gui]
+
+common/enable_pause_aware_picking=true

@@ -1,0 +1,134 @@
+extends "res://scripts/entities/enemy.gd"
+
+const MonkeyPose = preload("res://scripts/entities/monkey_pose.gd")
+const REACH_TIME := 0.2
+const PALM_REACH := 16.0
+const MEAL_TIME := 0.6
+const TURN_TIME := 0.23
+const FALL_TIME := 0.46
+const MISS_TIME := 0.16
+const CRAWL_FRAMES := [0, 1, 2, 1]
+enum Cell { STRIDE, PASSING, OPPOSITE_STRIDE, PIVOT, WINDUP, SNATCH, BITE, SKID, BELLY }
+enum Action { CRAWL, TURN, REACH, MISS, EAT, FALL }
+
+var action := Action.CRAWL
+var remaining := 0.0
+var facing := Vector2.DOWN
+var heading := Vector2.ZERO
+var turn_from := Vector2.DOWN
+var turn_to := Vector2.DOWN
+var step_distance := 0.0
+var grab_target: Node2D
+var grab_direction := Vector2.DOWN
+var pose := MonkeyPose.new()
+
+## Initializes the chaser with its approved front action sheet.
+func setup(enemy_kind: String, texture: Texture2D) -> void:
+    kind = enemy_kind
+    health = 1
+    speed = 82.0
+    pose.setup(texture)
+    add_child(pose)
+    z_index = 4
+
+## Advances locomotion or the active action. Grabs resolve after peel contacts.
+func tick(delta: float, target: Vector2) -> void:
+    remaining = maxf(0.0, remaining - delta)
+    match action:
+        Action.CRAWL:
+            _crawl(delta, target)
+        Action.TURN:
+            var progress := 1.0 - remaining / TURN_TIME
+            facing = turn_from.rotated(turn_from.angle_to(turn_to) * smoothstep(0.1, 1.0, progress))
+            if remaining <= 0.0:
+                action = Action.CRAWL
+        Action.EAT, Action.MISS:
+            if remaining <= 0.0:
+                action = Action.CRAWL
+        Action.FALL:
+            position += slip_velocity * delta
+            slip_velocity = slip_velocity.move_toward(Vector2.ZERO, 580.0 * delta)
+            if remaining <= 0.0:
+                is_dead = true
+                queue_free()
+    _update_pose()
+
+func _crawl(delta: float, target: Vector2) -> void:
+    var direction := position.direction_to(target)
+    if direction.is_zero_approx():
+        return
+    var next_face := Vector2.RIGHT * signf(direction.x) if absf(direction.x) > absf(direction.y) else Vector2.DOWN * signf(direction.y)
+    if heading == Vector2.ZERO:
+        facing = next_face
+    elif facing.dot(direction) < -0.35:
+        turn_from = facing
+        turn_to = next_face
+        action = Action.TURN
+        remaining = TURN_TIME
+        return
+    elif next_face.dot(direction) > facing.dot(direction) + 0.14:
+        facing = next_face
+    heading = direction
+    var destination := position.move_toward(target, speed * delta)
+    step_distance += position.distance_to(destination)
+    position = destination
+
+## Starts a reach toward a world-space contact point and locks its direction until closure.
+func begin_grab(target: Node2D, aim: Vector2) -> void:
+    if action != Action.CRAWL:
+        return
+    grab_target = target
+    grab_direction = global_position.direction_to(aim)
+    if grab_direction.is_zero_approx():
+        grab_direction = global_position.direction_to(target.global_position)
+    if grab_direction.is_zero_approx():
+        grab_direction = facing
+    action = Action.REACH
+    remaining = REACH_TIME
+    _update_pose()
+
+## True only during the palm-closing frame, after the reach windup.
+func palm_closed() -> bool:
+    return action == Action.REACH and remaining <= 0.0
+
+## Latches the outcome so a closed hand can consume at most one banana.
+func finish_grab(caught: bool) -> void:
+    grab_target = null
+    action = Action.EAT if caught else Action.MISS
+    remaining = MEAL_TIME if caught else MISS_TIME
+    _update_pose()
+
+## Interrupts a grab and keeps the fallen monkey visible until its slide ends.
+func slip_from(_origin: Vector2) -> bool:
+    if action == Action.FALL or is_dead:
+        return false
+    grab_target = null
+    action = Action.FALL
+    remaining = FALL_TIME
+    slip_velocity = (heading if heading != Vector2.ZERO else facing) * 195.0
+    _update_pose()
+    return true
+
+func _update_pose() -> void:
+    var direction := facing
+    var cell: int = Cell.PASSING
+    var offset := 0.0
+    match action:
+        Action.CRAWL:
+            cell = CRAWL_FRAMES[int(step_distance / 6.25) % CRAWL_FRAMES.size()]
+        Action.TURN:
+            cell = Cell.PIVOT
+        Action.REACH:
+            direction = grab_direction
+            cell = Cell.WINDUP if remaining > REACH_TIME * 0.55 else Cell.SNATCH
+        Action.MISS:
+            direction = grab_direction
+            cell = Cell.SNATCH if remaining > MISS_TIME * 0.4 else Cell.WINDUP
+        Action.EAT:
+            direction = grab_direction
+            cell = Cell.BITE
+            offset = sin((1.0 - remaining / MEAL_TIME) * TAU * 2.0) * 0.7
+        Action.FALL:
+            direction = heading if heading != Vector2.ZERO else facing
+            cell = Cell.SKID if remaining > FALL_TIME * 0.60 else Cell.BELLY
+    pose.show_pose(direction, cell, offset)

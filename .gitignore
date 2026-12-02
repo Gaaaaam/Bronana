@@ -1,0 +1,20 @@
+# Godot 4+ generated files
+.godot/
+*.tmp
+
+# Exported builds and local artifacts
+build/
+exports/
+*.pck
+*.zip
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local notes and secrets
+.env
+*.local
+
