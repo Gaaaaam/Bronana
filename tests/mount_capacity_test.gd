@@ -36,10 +36,11 @@ func _run() -> void:
     _check(game.detached_bananas.is_empty() and game.empty_slots == 0, "field loss does not free a second mount")
     game._consume_banana(game.player)
     _check(game.empty_slots == 1, "attached loss frees a mount")
-    game.goal_progress = game.target_goal
+    _check(not game._can_grab_player(), "a recent bite protects the remaining attached fruit")
+    game.stage_kills = game.target_goal
     game._finish_stage()
     game.reward_buttons[0].pressed.emit()
-    _check(game.attached_count == game.capacity and game.speed_bonus == 10.0, "objective bonus does not overfill last mount")
+    _check(game.attached_count == game.capacity and game.peel_charges == 5, "objective bonus becomes two peels if the reward fills the last mount")
     game._validate_resource_state()
     _check(not game.resource_error_reported, "mount invariant holds")
     game.queue_free()

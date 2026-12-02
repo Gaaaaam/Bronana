@@ -21,18 +21,30 @@ var step_distance := 0.0
 var grab_target: Node2D
 var grab_direction := Vector2.DOWN
 var pose := MonkeyPose.new()
+var is_fleeing: bool:
+    get:
+        return health < max_health and not is_defeated
 
 ## Initializes the chaser with its approved front action sheet.
 func setup(enemy_kind: String, texture: Texture2D) -> void:
     kind = enemy_kind
-    health = 1
-    speed = 82.0
+    max_health = 2
+    health = max_health
+    speed = 98.0
     pose.setup(texture)
+    sprite = pose
     add_child(pose)
     z_index = 4
 
 ## Advances locomotion or the active action. Grabs resolve after peel contacts.
 func tick(delta: float, target: Vector2) -> void:
+    if is_dead:
+        return
+    if _advance_recoil(delta):
+        _update_pose()
+        if recoil_time <= 0.0 and not is_defeated:
+            action = Action.CRAWL
+        return
     remaining = maxf(0.0, remaining - delta)
     match action:
         Action.CRAWL:
@@ -45,12 +57,6 @@ func tick(delta: float, target: Vector2) -> void:
         Action.EAT, Action.MISS:
             if remaining <= 0.0:
                 action = Action.CRAWL
-        Action.FALL:
-            position += slip_velocity * delta
-            slip_velocity = slip_velocity.move_toward(Vector2.ZERO, 580.0 * delta)
-            if remaining <= 0.0:
-                is_dead = true
-                queue_free()
     _update_pose()
 
 func _crawl(delta: float, target: Vector2) -> void:
@@ -69,13 +75,14 @@ func _crawl(delta: float, target: Vector2) -> void:
     elif next_face.dot(direction) > facing.dot(direction) + 0.14:
         facing = next_face
     heading = direction
-    var destination := position.move_toward(target, speed * delta)
+    var move_speed := speed * 1.35 if is_fleeing else speed
+    var destination := position.move_toward(target, move_speed * delta)
     step_distance += position.distance_to(destination)
     position = destination
 
 ## Starts a reach toward a world-space contact point and locks its direction until closure.
 func begin_grab(target: Node2D, aim: Vector2) -> void:
-    if action != Action.CRAWL:
+    if action != Action.CRAWL or is_fleeing or is_defeated:
         return
     grab_target = target
     grab_direction = global_position.direction_to(aim)
@@ -98,16 +105,22 @@ func finish_grab(caught: bool) -> void:
     remaining = MEAL_TIME if caught else MISS_TIME
     _update_pose()
 
-## Interrupts a grab and keeps the fallen monkey visible until its slide ends.
-func slip_from(_origin: Vector2) -> bool:
-    if action == Action.FALL or is_dead:
+## Interrupts any grab and plays the hit reaction in the direction of the blow.
+func take_damage(amount: int, direction: Vector2, force: float, duration: float) -> bool:
+    if not super(amount, direction, force, duration):
         return false
     grab_target = null
     action = Action.FALL
-    remaining = FALL_TIME
-    slip_velocity = (heading if heading != Vector2.ZERO else facing) * 195.0
+    heading = direction
     _update_pose()
     return true
+
+## Trips the monkey in the direction it was moving.
+func slip_from(_origin: Vector2) -> bool:
+    if recoil_time > 0.0:
+        return false
+    var direction := heading if heading != Vector2.ZERO else facing
+    return take_damage(1, direction, 195.0, FALL_TIME)
 
 func _update_pose() -> void:
     var direction := facing
@@ -130,5 +143,5 @@ func _update_pose() -> void:
             offset = sin((1.0 - remaining / MEAL_TIME) * TAU * 2.0) * 0.7
         Action.FALL:
             direction = heading if heading != Vector2.ZERO else facing
-            cell = Cell.SKID if remaining > FALL_TIME * 0.60 else Cell.BELLY
+            cell = Cell.SKID if recoil_time > 0.20 else Cell.BELLY
     pose.show_pose(direction, cell, offset)

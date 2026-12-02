@@ -5,6 +5,7 @@ const ChaserMonkey = preload("res://scripts/entities/chaser_monkey.gd")
 const DetachedBanana = preload("res://scripts/entities/detached_banana.gd")
 const Peel = preload("res://scripts/entities/peel.gd")
 const BananaBunch = preload("res://scripts/entities/banana_bunch.gd")
+const HuntCombat = preload("res://scripts/hunt_combat.gd")
 
 const POISON_BANANA_TEXTURE: Texture2D = preload("res://assets/art/characters/banana_poison_bait_v1.png")
 const MONKEY_FRONT_SHEET: Texture2D = preload("res://assets/art/enemies/monkey_chaser_actions_front_v2.png")
@@ -17,9 +18,14 @@ const ARENA_BOUNDS := Rect2(92.0, 74.0, 968.0, 500.0)
 const ROUND_LENGTH := 20
 const STAGE_TIME := 35.0
 const GORILLA_CONTACT_DISTANCE := 22.0
+const DASH_DURATION := 0.18
+const DASH_COOLDOWN := 1.15
+const DASH_SPEED := 770.0
+const BITE_GRACE := 0.85
 
 var player: BananaBunch
-var enemies: Array[Node2D] = []
+var combat: HuntCombat
+var enemies: Array[Enemy] = []
 var detached_bananas: Array[Node2D] = []
 var peels: Array[Node2D] = []
 
@@ -41,9 +47,14 @@ var empty_slots: int:
         return capacity - attached_count
 var peel_charges: int = 3
 var peel_cooldown: float = 0.0
-var speed_bonus: float = 0.0
-var target_goal: int = 3
-var goal_progress: int = 0
+var next_stage_extra_peels := 0
+var dash_time := 0.0
+var dash_cooldown := 0.0
+var dash_direction := Vector2.ZERO
+var bite_grace_left := 0.0
+var target_goal: int = 5
+var stage_kills := 0
+var total_kills := 0
 var goal_completed: bool = false
 var stranded: bool = false
 var game_over: bool = false
@@ -57,8 +68,8 @@ var mount_label: Label
 var timer_label: Label
 var stage_label: Label
 var goal_label: Label
-var hint_label: Label
 var toast_label: Label
+var toast_tween: Tween
 var reward_overlay: ColorRect
 var reward_title: Label
 var reward_subtitle: Label
@@ -68,31 +79,50 @@ func _ready() -> void:
     randomize()
     _create_arena()
     _create_player()
+    combat = HuntCombat.new()
+    combat.z_index = 6
+    add_child(combat)
     _create_ui()
     _begin_stage()
 
 func _process(delta: float) -> void:
-    if game_over or reward_screen or round_complete:
+    if not _is_hunting():
         return
+    delta = minf(delta, time_left)
+    var mouse := get_global_mouse_position()
     _update_player(delta)
+    combat.tick(delta, player.global_position, mouse, not stranded, dash_time > 0.0)
+    if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+        _try_attack(mouse)
     _update_world(delta)
     _resolve_interactions()
     _cleanup_entities()
     _validate_resource_state()
+    if not _is_hunting():
+        return
     time_left -= delta
-    spawn_clock -= delta
     peel_cooldown = maxf(0.0, peel_cooldown - delta)
-    if spawn_clock <= 0.0:
-        _spawn_enemy()
-        spawn_clock = maxf(0.75, 2.25 - current_stage * 0.06)
+    dash_time = maxf(0.0, dash_time - delta)
+    dash_cooldown = maxf(0.0, dash_cooldown - delta)
+    bite_grace_left = maxf(0.0, bite_grace_left - delta)
     _update_hud()
     if time_left <= 0.0:
         _finish_stage()
+        return
+    spawn_clock -= delta
+    if spawn_clock <= 0.0:
+        _spawn_stage_enemy()
+        spawn_clock = maxf(0.75, 2.25 - current_stage * 0.06)
 
 func _unhandled_input(event: InputEvent) -> void:
+    if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+        _try_attack(get_canvas_transform().affine_inverse() * event.position)
+        return
     if not (event is InputEventKey) or not event.pressed or event.echo:
         return
-    if event.keycode == KEY_SPACE:
+    if event.keycode == KEY_SHIFT:
+        _try_dash(get_global_mouse_position())
+    elif event.keycode == KEY_SPACE:
         _detach_banana()
     elif event.keycode == KEY_Q:
         _place_peel()
@@ -100,6 +130,24 @@ func _unhandled_input(event: InputEvent) -> void:
         _recall_nearest_banana()
     elif event.keycode == KEY_R and (game_over or round_complete):
         get_tree().reload_current_scene()
+
+func _is_hunting() -> bool:
+    return not game_over and not reward_screen and not round_complete
+
+func _try_attack(target: Vector2) -> void:
+    if _is_hunting() and not stranded:
+        combat.swing(player.global_position, target, enemies)
+
+func _try_dash(target: Vector2) -> void:
+    if not _is_hunting() or stranded or dash_cooldown > 0.0:
+        return
+    dash_direction = _movement_input()
+    if dash_direction.is_zero_approx():
+        dash_direction = player.global_position.direction_to(target)
+    if dash_direction.is_zero_approx():
+        dash_direction = combat.aim_direction
+    dash_time = DASH_DURATION
+    dash_cooldown = DASH_COOLDOWN
 
 func _create_arena() -> void:
     var background := Sprite2D.new()
@@ -124,11 +172,12 @@ func _create_ui() -> void:
 
     var top_strip := ColorRect.new()
     top_strip.color = Color(0.22, 0.08, 0.03, 0.82)
+    top_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
     top_strip.position = Vector2(0, 0)
     top_strip.size = Vector2(1152, 62)
     hud.add_child(top_strip)
 
-    var title := _make_label("BRONANA  ·  香蕉兄弟", Vector2(24, 12), 24, Color("#FFF1C4"))
+    var title := _make_label("BRONANA  ·  果园猎杀", Vector2(24, 12), 24, Color("#FFF1C4"))
     hud.add_child(title)
     banana_label = _make_label("", Vector2(290, 14), 20, Color("#FFE66A"))
     hud.add_child(banana_label)
@@ -142,15 +191,26 @@ func _create_ui() -> void:
 
     var goal_panel := ColorRect.new()
     goal_panel.color = Color(0.18, 0.10, 0.05, 0.78)
-    goal_panel.position = Vector2(20, 78)
-    goal_panel.size = Vector2(300, 70)
+    goal_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    goal_panel.position = Vector2(20, 77)
+    goal_panel.size = Vector2(236, 76)
     hud.add_child(goal_panel)
-    goal_label = _make_label("主动目标", Vector2(34, 88), 17, Color("#FFE66A"))
+    goal_label = _make_label("", Vector2(34, 86), 16, Color("#FFE66A"))
     hud.add_child(goal_label)
 
-    hint_label = _make_label("WASD / 方向键 移动   SPACE 分离   Q 香蕉皮   E 回收", Vector2(260, 607), 16, Color("#FFF1C4"))
+    var controls_strip := ColorRect.new()
+    controls_strip.color = Color(0.22, 0.08, 0.03, 0.77)
+    controls_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    controls_strip.position = Vector2(0, 599)
+    controls_strip.size = Vector2(ARENA_SIZE.x, 49)
+    hud.add_child(controls_strip)
+    var hint_label := _make_label("WASD / 方向键 移动    左键 连斩    SHIFT 冲刺    SPACE 诱饵    Q 香蕉皮    E 回收", Vector2(0, 610), 16, Color("#FFF1C4"))
+    hint_label.size.x = ARENA_SIZE.x
+    hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     hud.add_child(hint_label)
     toast_label = _make_label("", Vector2(400, 530), 22, Color("#FFF1C4"))
+    toast_label.add_theme_color_override("font_outline_color", Color("#482519"))
+    toast_label.add_theme_constant_override("outline_size", 5)
     toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     toast_label.size = Vector2(350, 38)
     hud.add_child(toast_label)
@@ -159,15 +219,18 @@ func _create_ui() -> void:
     reward_overlay.color = Color(0.10, 0.04, 0.02, 0.88)
     reward_overlay.position = Vector2.ZERO
     reward_overlay.size = ARENA_SIZE
+    reward_overlay.z_index = 1
     reward_overlay.visible = false
     hud.add_child(reward_overlay)
     reward_title = _make_label("", Vector2(300, 120), 34, Color("#FFE66A"))
     reward_title.size = Vector2(552, 54)
+    reward_title.z_index = 2
     reward_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     reward_title.visible = false
     hud.add_child(reward_title)
     reward_subtitle = _make_label("", Vector2(260, 182), 18, Color("#FFF1C4"))
     reward_subtitle.size = Vector2(632, 54)
+    reward_subtitle.z_index = 2
     reward_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     reward_subtitle.visible = false
     hud.add_child(reward_subtitle)
@@ -182,17 +245,24 @@ func _make_label(text_value: String, pos: Vector2, font_size: int, color: Color)
 
 func _begin_stage() -> void:
     time_left = STAGE_TIME
-    spawn_clock = 0.1
-    goal_progress = 0
+    spawn_clock = 1.2
+    stage_kills = 0
     goal_completed = false
-    target_goal = 3 + mini(int(current_stage / 5), 3)
+    target_goal = 5 + mini(floori((current_stage - 1) / 3.0), 5)
+    peel_charges = 3 + next_stage_extra_peels
+    next_stage_extra_peels = 0
+    peel_cooldown = 0.0
+    dash_time = 0.0
+    dash_cooldown = 0.0
+    bite_grace_left = 0.0
+    combat.reset()
     _clear_enemies()
     for i in range(2 + mini(current_stage, 3)):
-        _spawn_enemy()
+        _spawn_stage_enemy()
     _update_hud()
-    _show_toast("第 %d 局开始：让 %d 只敌人在香蕉皮上摔倒" % [current_stage, target_goal])
+    _show_toast("撑过 %d 秒 · 击杀 %d 只可获额外奖励" % [int(STAGE_TIME), target_goal])
 
-func _update_player(delta: float) -> void:
+func _movement_input() -> Vector2:
     var input_vector := Vector2.ZERO
     if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
         input_vector.x -= 1.0
@@ -202,21 +272,30 @@ func _update_player(delta: float) -> void:
         input_vector.y -= 1.0
     if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
         input_vector.y += 1.0
-    if input_vector.length_squared() > 1.0:
-        input_vector = input_vector.normalized()
-    var movement_speed := 170.0 + speed_bonus
-    if stranded:
-        movement_speed *= 0.55
-    player.position += input_vector * movement_speed * delta
-    player.position.x = clampf(player.position.x, ARENA_BOUNDS.position.x, ARENA_BOUNDS.end.x)
-    player.position.y = clampf(player.position.y, ARENA_BOUNDS.position.y, ARENA_BOUNDS.end.y)
+    return input_vector.normalized()
+
+func _update_player(delta: float) -> void:
+    var dash_step := minf(dash_time, delta)
+    var movement_speed := 99.0 if stranded else 180.0
+    player.position += dash_direction * DASH_SPEED * dash_step
+    player.position += _movement_input() * movement_speed * (delta - dash_step)
+    player.position = _clamp_to_arena(player.position)
     player.rotation = sin(Time.get_ticks_msec() * 0.004) * 0.025
+    player.modulate.a = 0.65 + 0.35 * absf(cos(bite_grace_left * 35.0))
+
+func _clamp_to_arena(point: Vector2) -> Vector2:
+    return point.clamp(ARENA_BOUNDS.position, ARENA_BOUNDS.end)
 
 func _update_world(delta: float) -> void:
     for enemy in enemies:
-        if is_instance_valid(enemy):
-            var enemy_script = enemy
-            enemy_script.tick(delta, _get_enemy_target(enemy).position)
+        if not is_instance_valid(enemy):
+            continue
+        var destination := _get_enemy_target(enemy).position
+        if enemy is ChaserMonkey and enemy.is_fleeing:
+            var away := player.position.direction_to(enemy.position)
+            destination = _clamp_to_arena(enemy.position + away * 180.0)
+        enemy.tick(delta, destination)
+        enemy.position = _clamp_to_arena(enemy.position)
     for banana in detached_bananas:
         if is_instance_valid(banana):
             banana.tick(delta)
@@ -238,27 +317,22 @@ func _get_enemy_target(enemy: Node2D) -> Node2D:
 
 func _resolve_interactions() -> void:
     for peel in peels.duplicate():
-        if not is_instance_valid(peel):
+        if not is_instance_valid(peel) or peel.lifetime <= 0.0:
             continue
-        var peel_script = peel
-        for enemy in enemies.duplicate():
+        for enemy in enemies:
             if not is_instance_valid(enemy):
                 continue
-            var enemy_script = enemy
-            if enemy.position.distance_to(peel.position) <= peel_script.radius:
-                if enemy_script.slip_from(peel.position):
-                    goal_progress += 1
-                    peel.queue_free()
-                    peels.erase(peel)
-                    _show_toast("滑倒！目标进度 %d / %d" % [goal_progress, target_goal])
-                    break
+            if enemy.position.distance_to(peel.position) <= peel.radius and enemy.slip_from(peel.position):
+                peel.queue_free()
+                peels.erase(peel)
+                break
     for enemy in enemies:
         if not is_instance_valid(enemy):
             continue
         if enemy is ChaserMonkey:
             _resolve_monkey_grab(enemy)
         elif enemy.can_eat():
-            if attached_count > 0 and enemy.global_position.distance_to(player.closest_fruit_point(enemy.global_position)) <= GORILLA_CONTACT_DISTANCE:
+            if _can_grab_player() and enemy.global_position.distance_to(player.closest_fruit_point(enemy.global_position)) <= GORILLA_CONTACT_DISTANCE:
                 _consume_banana(player)
                 enemy.mark_eaten()
             else:
@@ -278,23 +352,27 @@ func _resolve_monkey_grab(monkey: ChaserMonkey) -> void:
             var target := monkey.grab_target
             if target == player:
                 var hand_tip := monkey.global_position + monkey.grab_direction * ChaserMonkey.PALM_REACH
-                caught = player.touches_sweep(monkey.global_position, hand_tip)
+                caught = _can_grab_player() and player.touches_sweep(monkey.global_position, hand_tip)
             else:
                 var offset := target.global_position - monkey.global_position
                 caught = detached_bananas.has(target) and offset.length() <= 30.0 and offset.dot(monkey.grab_direction) >= 0.0
             if caught:
                 _consume_banana(target)
         monkey.finish_grab(caught)
-    elif monkey.action == ChaserMonkey.Action.CRAWL:
+    elif monkey.action == ChaserMonkey.Action.CRAWL and not monkey.is_fleeing:
         var target := _get_enemy_target(monkey)
         var aim := player.closest_fruit_point(monkey.global_position) if target == player else target.global_position
         var reach := ChaserMonkey.PALM_REACH if target == player else 30.0
         if monkey.global_position.distance_to(aim) <= reach:
             monkey.begin_grab(target, aim)
 
+func _can_grab_player() -> bool:
+    return attached_count > 0 and dash_time <= 0.0 and bite_grace_left <= 0.0
+
 func _consume_banana(target: Node2D) -> void:
     if target == player:
         attached_count -= 1
+        bite_grace_left = BITE_GRACE
         _show_toast("糟糕！一根香蕉被吃掉了")
         if attached_count == 0 and not detached_bananas.is_empty():
             _show_toast("主串失联！赶快回收一根分离香蕉")
@@ -305,6 +383,8 @@ func _consume_banana(target: Node2D) -> void:
 
 func _update_stranded_state() -> void:
     stranded = attached_count <= 0 and not detached_bananas.is_empty()
+    if stranded:
+        dash_time = 0.0
 
 func _validate_resource_state() -> void:
     var invalid := attached_count < 0 or attached_count > capacity
@@ -321,15 +401,27 @@ func _cleanup_entities() -> void:
                 peel.queue_free()
             peels.erase(peel)
 
-func _spawn_enemy() -> void:
-    var kind := "monkey"
-    if current_stage >= 4 and randf() < 0.18:
-        kind = "gorilla"
+func _spawn_stage_enemy() -> void:
+    var is_elite := current_stage >= 4 and randf() < 0.18
+    _spawn_enemy("gorilla" if is_elite else "monkey")
+
+func _spawn_enemy(kind: String = "monkey") -> void:
     var enemy: Enemy = ChaserMonkey.new() if kind == "monkey" else Enemy.new()
     enemy.setup(kind, MONKEY_FRONT_SHEET if kind == "monkey" else GORILLA_TEXTURE)
+    enemy.speed += minf((current_stage - 1) * 0.8, 14.0)
+    if kind == "gorilla":
+        enemy.max_health += floori((current_stage - 1) / 3.0)
+        enemy.health = enemy.max_health
     enemy.position = _random_edge_position()
+    enemy.defeated.connect(_on_enemy_defeated)
     add_child(enemy)
     enemies.append(enemy)
+
+func _on_enemy_defeated() -> void:
+    stage_kills += 1
+    total_kills += 1
+    if stage_kills == target_goal:
+        _show_toast("额外奖励已达成")
 
 func _random_edge_position() -> Vector2:
     var side := randi_range(0, 3)
@@ -349,8 +441,7 @@ func _detach_banana() -> void:
     banana.setup(POISON_BANANA_TEXTURE)
     var angle := randf_range(0.0, TAU)
     banana.position = player.position + Vector2(cos(angle), sin(angle)) * 96.0
-    banana.position.x = clampf(banana.position.x, ARENA_BOUNDS.position.x, ARENA_BOUNDS.end.x)
-    banana.position.y = clampf(banana.position.y, ARENA_BOUNDS.position.y, ARENA_BOUNDS.end.y)
+    banana.position = _clamp_to_arena(banana.position)
     add_child(banana)
     detached_bananas.append(banana)
     _show_toast("分离了一根香蕉：它会吸引附近敌人")
@@ -380,7 +471,7 @@ func _recall_nearest_banana() -> void:
     _show_toast("香蕉兄弟回来了！")
 
 func _place_peel() -> void:
-    if peel_cooldown > 0.0 or peel_charges <= 0 or reward_screen:
+    if peel_cooldown > 0.0 or peel_charges <= 0 or not _is_hunting():
         return
     var peel := Peel.new()
     peel.setup(PEEL_TEXTURE)
@@ -392,17 +483,21 @@ func _place_peel() -> void:
     peel_cooldown = 0.7
 
 func _finish_stage() -> void:
-    if reward_screen or game_over:
+    if not _is_hunting():
         return
     reward_screen = true
-    goal_completed = goal_progress >= target_goal
-    _clear_enemies()
+    goal_completed = stage_kills >= target_goal
+    _clear_combat_field()
     reward_overlay.visible = true
     reward_title.visible = true
     reward_subtitle.visible = true
     reward_title.text = "第 %d 局完成" % current_stage
-    var bonus_text := "主动目标完成！奖励更丰厚。" if goal_completed else "活下来就是收获，下一局继续保护香蕉。"
-    reward_subtitle.text = "串上 %d / %d　场上 %d　空位 %d　·　%s" % [attached_count, capacity, detached_bananas.size(), empty_slots, bonus_text]
+    var bonus_text := "额外奖励需击杀 %d 只" % target_goal
+    if goal_completed:
+        bonus_text = "额外复育 1 根，满载时下局多 2 张香蕉皮"
+        if current_stage == ROUND_LENGTH:
+            bonus_text = "击杀达标，有空位可额外复育 1 根"
+    reward_subtitle.text = "本局击杀 %d 只　·　剩余香蕉 %d 根\n%s" % [stage_kills, attached_count + detached_bananas.size(), bonus_text]
     _create_reward_buttons()
 
 func _create_reward_buttons() -> void:
@@ -412,22 +507,41 @@ func _create_reward_buttons() -> void:
     reward_buttons.clear()
     var choices := [
         ["复育香蕉", "填补一个空位" if empty_slots > 0 else "当前没有空位", "regrow"],
-        ["香蕉皮训练", "+2 香蕉皮充能", "peel"],
-        ["轻盈成熟", "+25 移动速度", "speed"]
+        ["磨利刀锋", "+1 斩击伤害", "damage"],
+        ["加快出刀", "+12% 基础出刀速度", "attack_rate"]
     ]
     for i in range(choices.size()):
         var button := Button.new()
         button.text = "%s\n%s" % [choices[i][0], choices[i][1]]
         button.position = Vector2(250 + i * 225, 275)
         button.size = Vector2(195, 92)
+        button.z_index = 2
         button.add_theme_font_size_override("font_size", 16)
+        button.add_theme_color_override("font_color", Color("#fff1c4"))
+        button.add_theme_color_override("font_hover_color", Color("#ffffff"))
+        button.add_theme_color_override("font_pressed_color", Color("#ffffff"))
+        button.add_theme_color_override("font_disabled_color", Color("#b6a08a"))
+        button.add_theme_stylebox_override("normal", _reward_button_style(Color("#512b1b"), Color("#dfa95e")))
+        button.add_theme_stylebox_override("hover", _reward_button_style(Color("#734125"), Color("#ffe07d")))
+        button.add_theme_stylebox_override("pressed", _reward_button_style(Color("#3f2117"), Color("#ffe07d")))
+        button.add_theme_stylebox_override("disabled", _reward_button_style(Color("#2e2019"), Color("#705343")))
         button.disabled = choices[i][2] == "regrow" and empty_slots <= 0
         var action: String = choices[i][2]
         button.pressed.connect(_choose_reward.bind(action))
         hud.add_child(button)
         reward_buttons.append(button)
 
+func _reward_button_style(fill: Color, border: Color) -> StyleBoxFlat:
+    var style := StyleBoxFlat.new()
+    style.bg_color = fill
+    style.border_color = border
+    style.set_border_width_all(2)
+    style.set_corner_radius_all(9)
+    return style
+
 func _choose_reward(action: String) -> void:
+    if not reward_screen:
+        return
     for button in reward_buttons:
         if is_instance_valid(button):
             button.queue_free()
@@ -435,16 +549,15 @@ func _choose_reward(action: String) -> void:
     if action == "regrow" and empty_slots > 0:
         attached_count += 1
         _show_toast("新的香蕉长出来了")
-    elif action == "peel":
-        peel_charges += 2
-    elif action == "speed":
-        speed_bonus += 25.0
+    elif action == "damage":
+        combat.damage_bonus += 1
+    elif action == "attack_rate":
+        combat.attack_rate += 0.12
     if goal_completed:
         if empty_slots > 0:
             attached_count += 1
-            _show_toast("主动目标奖励：额外复育一根香蕉")
-        else:
-            speed_bonus += 10.0
+        elif current_stage < ROUND_LENGTH:
+            next_stage_extra_peels = 2
     _update_stranded_state()
     if current_stage >= ROUND_LENGTH:
         _update_hud()
@@ -463,8 +576,8 @@ func _finish_round() -> void:
     reward_overlay.visible = true
     reward_title.visible = true
     reward_subtitle.visible = true
-    reward_title.text = "香蕉兄弟撑过了一整轮！"
-    reward_subtitle.text = "20 局完成    ·    R 重新开始"
+    reward_title.text = "果园猎杀完成"
+    reward_subtitle.text = "20 局全部存活　·　总击杀 %d 只\nR 重新开始" % total_kills
 
 func _clear_enemies() -> void:
     for enemy in enemies:
@@ -472,14 +585,24 @@ func _clear_enemies() -> void:
             enemy.queue_free()
     enemies.clear()
 
+func _clear_combat_field() -> void:
+    player.modulate.a = 1.0
+    combat.reset()
+    _clear_enemies()
+    for peel in peels:
+        if is_instance_valid(peel):
+            peel.queue_free()
+    peels.clear()
+
 func _end_run(reason: String) -> void:
     game_over = true
     reward_overlay.visible = true
     reward_title.visible = true
     reward_subtitle.visible = true
-    reward_title.text = "香蕉串失守"
-    reward_subtitle.text = "%s\n第 %d 局结束    ·    R 重新开始" % [reason, current_stage]
-    _clear_enemies()
+    reward_title.text = "猎杀失败"
+    reward_subtitle.text = "%s\n第 %d 局结束　·　总击杀 %d 只　·　R 重新开始" % [reason, current_stage, total_kills]
+    _clear_combat_field()
+    _update_hud()
 
 func _update_hud() -> void:
     if not banana_label:
@@ -487,18 +610,23 @@ func _update_hud() -> void:
     banana_label.text = "挂载 %d / %d" % [attached_count, capacity]
     mount_label.text = "串上 %d\n场上 %d\n空位 %d" % [attached_count, detached_bananas.size(), empty_slots]
     var total_seconds := maxi(0, int(ceil(time_left)))
-    timer_label.text = "%02d:%02d" % [total_seconds / 60, total_seconds % 60]
+    timer_label.text = "%02d:%02d" % [floori(total_seconds / 60.0), total_seconds % 60]
     timer_label.add_theme_color_override("font_color", Color("#FF6B59") if time_left <= 8.0 else Color("#FFF1C4"))
     stage_label.text = "第 %d / %d 局" % [current_stage, ROUND_LENGTH]
-    goal_label.text = "主动目标\n让敌人在香蕉皮上摔倒：%d / %d\n香蕉皮充能：%d" % [goal_progress, target_goal, peel_charges]
+    var dash_status := "就绪" if dash_cooldown <= 0.0 else "%.1f 秒" % dash_cooldown
+    if stranded:
+        dash_status = "失联"
+    goal_label.text = "击杀 %d / %d（额外奖励）\n冲刺 %s　·　香蕉皮 %d" % [stage_kills, target_goal, dash_status, peel_charges]
 
 func _show_toast(message: String) -> void:
     if toast_label:
+        if toast_tween and toast_tween.is_valid():
+            toast_tween.kill()
         toast_label.text = message
         toast_label.modulate.a = 1.0
-        var tween := create_tween()
-        tween.tween_interval(1.15)
-        tween.tween_property(toast_label, "modulate:a", 0.0, 0.45)
+        toast_tween = create_tween()
+        toast_tween.tween_interval(1.15)
+        toast_tween.tween_property(toast_label, "modulate:a", 0.0, 0.45)
 
 
 

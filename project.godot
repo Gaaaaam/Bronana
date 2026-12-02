@@ -1,9 +1,9 @@
 ; Engine configuration file.
-; Bronana vertical slice
+; Bronana Orchard Hunt
 config_version=5
 
 [application]
-config/name="Bronana"
+config/name="Bronana - 果园猎杀"
 run/main_scene="res://scenes/main.tscn"
 
 [display]
