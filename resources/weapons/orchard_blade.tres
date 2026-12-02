@@ -1,0 +1,13 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/weapons/weapon_definition.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "果园短刀"
+attack_label = "扇形横扫"
+pattern = 0
+damage = 1
+reach = 112.0
+interval = 0.58
+price = 4

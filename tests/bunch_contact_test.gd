@@ -24,6 +24,7 @@ func _run() -> void:
     game = preload("res://scenes/main.tscn").instantiate()
     root.add_child(game)
     game.set_process(false)
+    game._select_starting_weapon(preload("res://resources/weapons/orchard_blade.tres"))
     game._clear_enemies()
     game._spawn_enemy()
     var monkey: Monkey = game.enemies[0]

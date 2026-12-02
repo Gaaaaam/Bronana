@@ -16,12 +16,14 @@ func _run() -> void:
     var game = preload("res://scenes/main.tscn").instantiate()
     root.add_child(game)
     game.set_process(false)
+    game._select_starting_weapon(preload("res://resources/weapons/orchard_blade.tres"))
     game._detach_banana()
     game._detach_banana()
     _check(game.attached_count == 8 and game.empty_slots == 2, "two detachments free two mounts")
     var leftover: Node2D = game.detached_bananas[0]
     var selected: Node2D = game.detached_bananas[1]
     game._finish_stage()
+    game._leave_shop()
     _check(game.current_stage == 2 and game.detached_bananas.size() == 2 and game.empty_slots == 2 and game.reward_buttons.is_empty(), "clearing without a level preserves both field bananas")
     _check(game.mount_label.text == "串上 8\n场上 2\n空位 2", "HUD separates field count from capacity")
     leftover.position = game.player.position + Vector2.RIGHT * 30
@@ -38,6 +40,7 @@ func _run() -> void:
     _check(game.empty_slots == 1, "attached loss frees a mount")
     _check(not game._can_grab_player(), "a recent bite protects the remaining attached fruit")
     game._finish_stage()
+    game._leave_shop()
     _check(game.attached_count == 9 and game.capacity == 10, "the next wave does not grant a free banana")
     game._validate_resource_state()
     _check(not game.resource_error_reported, "mount invariant holds")

@@ -49,10 +49,14 @@ func roll_options(needs_banana: bool) -> void:
 func choose(item: UpgradeItem) -> bool:
     if pending_upgrades <= 0 or not options.has(item):
         return false
-    _bonuses[item.stat] = bonus(item.stat) + item.amount
+    apply_item(item)
     pending_upgrades -= 1
     options.clear()
     return true
+
+## Adds the stat bonus for a granted or purchased item.
+func apply_item(item: UpgradeItem) -> void:
+    _bonuses[item.stat] = bonus(item.stat) + item.amount
 
 ## Returns the accumulated flat points or percentage points for a stat.
 func bonus(stat: UpgradeItem.Stat) -> int:

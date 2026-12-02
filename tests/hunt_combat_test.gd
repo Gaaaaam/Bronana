@@ -43,6 +43,7 @@ func _run() -> void:
     root.add_child(game)
     current_scene = game
     game.set_process(false)
+    game._select_starting_weapon(preload("res://resources/weapons/orchard_blade.tres"))
     await process_frame
     _test_slashes()
     _test_dash()
@@ -52,10 +53,11 @@ func _run() -> void:
     await process_frame
     await process_frame
     var fresh := current_scene as Game
-    _check(is_instance_valid(fresh) and fresh.current_stage == 1 and not fresh.game_over and fresh.total_kills == 0 and fresh.progression.level == 1 and fresh.capacity == 10, "R resets the failed run and all progression")
+    _check(is_instance_valid(fresh) and fresh.starter_screen and fresh.arsenal.slots.is_empty() and fresh.shop.meat == 0 and fresh.current_stage == 1 and not fresh.game_over and fresh.total_kills == 0 and fresh.progression.level == 1 and fresh.capacity == 10, "R resets weapons, currency, and progression")
     if is_instance_valid(fresh):
         game = fresh
         game.set_process(false)
+        game._select_starting_weapon(preload("res://resources/weapons/orchard_blade.tres"))
         _test_final_stage()
         game.queue_free()
     quit(1 if failures else 0)
@@ -105,7 +107,8 @@ func _test_countdown() -> void:
     _spawn(Vector2(235, 0))
     game.time_left = 0.01
     game._process(0.02)
-    _check(not game.reward_screen and game.current_stage == 2 and game.time_left == Game.STAGE_TIME and game.total_kills == 1, "surviving the timer clears the stage with enemies alive and no upgrade")
+    _check(not game.reward_screen and game.shop_screen and game.current_stage == 1 and game.time_left == 0.0 and game.total_kills == 1, "surviving the timer opens the shop with enemies alive and no upgrade")
+    game._leave_shop()
     game._clear_enemies()
     game._detach_banana()
     game.attached_count = 0
@@ -118,6 +121,7 @@ func _test_countdown() -> void:
     _check(graft_index >= 0, "a stranded bunch is offered the graft strap")
     if graft_index >= 0:
         game.reward_buttons[graft_index].pressed.emit()
+    game._leave_shop()
     _check(game.current_stage == 3 and not game.stranded and game.attached_count == 1 and game.capacity == 11, "the graft strap restores the stranded bunch")
 
 func _test_failure() -> void:
@@ -126,14 +130,16 @@ func _test_failure() -> void:
     game._consume_banana(game.detached_bananas[0])
     game._consume_banana(game.player)
     game._process(0.02)
-    _check(game.game_over and not game.reward_screen and game.reward_buttons.is_empty() and game.time_left > 0.0, "losing all bananas ends the run without redeeming pending upgrades")
+    _check(game.game_over and not game.reward_screen and not game.shop_screen and game.reward_buttons.is_empty() and game.time_left > 0.0, "losing all bananas ends the run without upgrades or shopping")
 
 func _test_final_stage() -> void:
     game.current_stage = Game.ROUND_LENGTH
     game._begin_stage()
     game.time_left = 0.01
     game._process(0.02)
-    _check(game.round_complete and not game.reward_screen and game.current_stage == Game.ROUND_LENGTH, "final countdown completes the run without a pending upgrade")
+    _check(game.shop_screen and not game.reward_screen and game.current_stage == Game.ROUND_LENGTH, "final countdown opens the last shop without a pending upgrade")
+    game._leave_shop()
+    _check(game.round_complete, "leaving the final shop completes the run")
     var charges := game.peel_charges
     _press_key(KEY_Q)
     _check(game.peel_charges == charges and game.peels.is_empty(), "round completion blocks combat input")

@@ -7,4 +7,5 @@ script = ExtResource("1")
 stat = 5
 title = "磁籽坠"
 amount = 18
+shop_price = 4
 accent = Color(0.47, 0.87, 0.72, 1)

@@ -1,10 +1,11 @@
 extends Node2D
 
 const Enemy = preload("res://scripts/entities/enemy.gd")
+const Art = preload("res://scripts/weapons/weapon_art.gd")
+const Weapon = preload("res://scripts/weapons/weapon_definition.gd")
 const COMBO_WINDOW := 0.78
 const SWING_TIME := 0.18
 const SWING_TINT := Color("#ffe07d")
-const FINISHER_TINT := Color("#ff7958")
 const BASE_RANGE := 103.0
 const FINISHER_RANGE := 123.0
 
@@ -21,7 +22,7 @@ var swing_origin := Vector2.ZERO
 var swing_angle := 0.0
 var swing_range := 0.0
 var swing_half_angle := 0.0
-var swing_tint := SWING_TINT
+var swing_finisher := false
 var hit_points: Array[Vector2] = []
 var aiming := false
 var dashing := false
@@ -53,7 +54,7 @@ func swing(origin: Vector2, target: Vector2, enemies: Array[Enemy]) -> void:
     swing_angle = aim_direction.angle()
     swing_range = (FINISHER_RANGE if finisher else BASE_RANGE) * range_multiplier
     swing_half_angle = 1.2 if finisher else 0.78
-    swing_tint = FINISHER_TINT if finisher else SWING_TINT
+    swing_finisher = finisher
     var damage := damage_bonus + (2 if finisher else 1)
     hit_points.clear()
     for enemy in enemies:
@@ -98,18 +99,15 @@ func _draw() -> void:
         draw_set_transform(Vector2.ZERO)
     if swing_time <= 0.0:
         return
-    center = to_local(swing_origin)
     var opacity := swing_time / SWING_TIME
-    var start := swing_angle - swing_half_angle
-    var end := swing_angle + swing_half_angle
-    var trail := PackedVector2Array([center])
-    for point in range(25):
-        var angle := lerpf(start, end, point / 24.0)
-        trail.append(center + Vector2.from_angle(angle) * swing_range)
-    draw_colored_polygon(trail, Color(swing_tint, opacity * 0.24))
-    draw_arc(center, swing_range - 3.0, start, end, 24, Color("#78361d", opacity * 0.78), 12.0, true)
-    draw_arc(center, swing_range - 3.0, start, end, 24, Color(swing_tint, opacity), 8.0, true)
-    draw_arc(center, swing_range, start + 0.08, end - 0.08, 24, Color("#fff4ce", opacity), 2.0, true)
+    var frame := mini(3, floori((1.0 - opacity) * 4.0))
+    var direction := Vector2.from_angle(swing_angle)
+    center = to_local(swing_origin + direction * swing_range * 0.52)
+    var size := Vector2(swing_range * 1.42, swing_range * (1.93 if swing_finisher else 1.50))
+    var tint := Color("#ffb179") if swing_finisher else Color.WHITE
+    draw_set_transform(center, swing_angle)
+    draw_texture_rect_region(Art.ATTACKS, Rect2(-size * 0.5, size), Art.effect_region(Weapon.Pattern.SLASH, frame), tint)
+    draw_set_transform(Vector2.ZERO)
     for hit in hit_points:
         var local_hit := to_local(hit)
         for point in range(5):

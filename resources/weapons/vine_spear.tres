@@ -1,0 +1,13 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/weapons/weapon_definition.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "青藤矛"
+attack_label = "贯穿直刺"
+pattern = 1
+damage = 2
+reach = 158.0
+interval = 1.15
+price = 5

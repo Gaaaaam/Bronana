@@ -1,0 +1,13 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/weapons/weapon_definition.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+title = "硬壳弹弓"
+attack_label = "远程单体"
+pattern = 2
+damage = 1
+reach = 224.0
+interval = 0.72
+price = 5

@@ -7,4 +7,5 @@ script = ExtResource("1")
 stat = 2
 title = "轻皮靴"
 amount = 8
+shop_price = 5
 accent = Color(0.70, 0.83, 0.40, 1)

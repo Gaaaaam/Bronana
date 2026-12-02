@@ -6,9 +6,14 @@ const DetachedBanana = preload("res://scripts/entities/detached_banana.gd")
 const Peel = preload("res://scripts/entities/peel.gd")
 const BananaBunch = preload("res://scripts/entities/banana_bunch.gd")
 const HuntCombat = preload("res://scripts/hunt_combat.gd")
-const ExperienceFruit = preload("res://scripts/entities/experience_fruit.gd")
+const Pickup = preload("res://scripts/entities/hunt_pickup.gd")
 const RunProgression = preload("res://scripts/progression/run_progression.gd")
 const UpgradeItem = preload("res://scripts/progression/upgrade_item.gd")
+const BananaShop = preload("res://scripts/progression/banana_shop.gd")
+const Weapon = preload("res://scripts/weapons/weapon_definition.gd")
+const AutoArsenal = preload("res://scripts/weapons/auto_arsenal.gd")
+const ArsenalMenu = preload("res://scripts/ui/arsenal_menu.gd")
+const WeaponSlots = preload("res://scripts/ui/weapon_slots.gd")
 const Stat = UpgradeItem.Stat
 
 const POISON_BANANA_TEXTURE: Texture2D = preload("res://assets/art/characters/banana_poison_bait_v1.png")
@@ -32,9 +37,11 @@ const XP_BAR_WIDTH := 174.0
 
 var player: BananaBunch
 var combat: HuntCombat
+var arsenal: AutoArsenal
+var shop := BananaShop.new()
 var progression := RunProgression.new()
 var enemies: Array[Enemy] = []
-var experience_fruits: Array[ExperienceFruit] = []
+var pickups: Array[Pickup] = []
 var detached_bananas: Array[Node2D] = []
 var peels: Array[Node2D] = []
 
@@ -65,6 +72,8 @@ var total_kills := 0
 var stranded: bool = false
 var game_over: bool = false
 var reward_screen: bool = false
+var starter_screen := true
+var shop_screen := false
 var round_complete: bool = false
 var resource_error_reported: bool = false
 
@@ -85,16 +94,22 @@ var reward_overlay: ColorRect
 var reward_title: Label
 var reward_subtitle: Label
 var reward_buttons: Array[Button] = []
+var arsenal_menu: ArsenalMenu
+var weapon_slots: WeaponSlots
 
 func _ready() -> void:
     randomize()
     _create_arena()
     _create_player()
+    arsenal = AutoArsenal.new()
+    arsenal.z_index = 6
+    add_child(arsenal)
     combat = HuntCombat.new()
-    combat.z_index = 6
+    combat.z_index = 7
     add_child(combat)
     _create_ui()
-    _begin_stage()
+    _update_hud()
+    arsenal_menu.show_starters()
 
 func _process(delta: float) -> void:
     if not _is_hunting():
@@ -105,13 +120,14 @@ func _process(delta: float) -> void:
     combat.tick(delta, player.global_position, mouse, not stranded, dash_time > 0.0)
     if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
         _try_attack(mouse)
+    arsenal.tick(delta, player.global_position, enemies, not stranded)
     _update_world(delta)
     _resolve_interactions()
     _cleanup_entities()
     _validate_resource_state()
     if not _is_hunting():
         return
-    _collect_experience()
+    _collect_pickups()
     time_left -= delta
     peel_cooldown = maxf(0.0, peel_cooldown - delta)
     dash_time = maxf(0.0, dash_time - delta)
@@ -146,7 +162,15 @@ func _unhandled_input(event: InputEvent) -> void:
         get_tree().reload_current_scene()
 
 func _is_hunting() -> bool:
-    return not game_over and not reward_screen and not round_complete
+    return not starter_screen and not game_over and not reward_screen and not shop_screen and not round_complete
+
+func _select_starting_weapon(weapon: Weapon) -> void:
+    if not starter_screen or weapon not in BananaShop.STARTERS or not arsenal.equip(weapon):
+        return
+    starter_screen = false
+    arsenal_menu.hide()
+    weapon_slots.show_loadout(arsenal)
+    _begin_stage()
 
 func _try_attack(target: Vector2) -> void:
     if _is_hunting() and not stranded:
@@ -223,7 +247,7 @@ func _create_ui() -> void:
     hunt_panel.color = Color(0.18, 0.10, 0.05, 0.84)
     hunt_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
     hunt_panel.position = Vector2(20, 77)
-    hunt_panel.size = Vector2(214, 66)
+    hunt_panel.size = Vector2(214, 88)
     hud.add_child(hunt_panel)
     hunt_label = _make_label("", Vector2(34, 86), 16, Color("#FFE66A"))
     hud.add_child(hunt_label)
@@ -241,9 +265,12 @@ func _create_ui() -> void:
     var controls_strip := ColorRect.new()
     controls_strip.color = Color(0.22, 0.08, 0.03, 0.77)
     controls_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-    controls_strip.position = Vector2(0, 599)
-    controls_strip.size = Vector2(ARENA_SIZE.x, 49)
+    controls_strip.position = Vector2(0, 558)
+    controls_strip.size = Vector2(ARENA_SIZE.x, 90)
     hud.add_child(controls_strip)
+    weapon_slots = WeaponSlots.new()
+    weapon_slots.position = Vector2(142, 568)
+    hud.add_child(weapon_slots)
     var hint_label := _make_label("WASD / 方向键 移动    左键 连斩    SHIFT 冲刺    SPACE 诱饵    Q 香蕉皮    E 回收    TAB 属性", Vector2(0, 610), 16, Color("#FFF1C4"))
     hint_label.size.x = ARENA_SIZE.x
     hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -274,6 +301,13 @@ func _create_ui() -> void:
     reward_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     reward_subtitle.visible = false
     hud.add_child(reward_subtitle)
+    arsenal_menu = ArsenalMenu.new()
+    arsenal_menu.size = ARENA_SIZE
+    arsenal_menu.z_index = 3
+    arsenal_menu.starter_selected.connect(_select_starting_weapon)
+    arsenal_menu.offer_selected.connect(_buy_offer)
+    arsenal_menu.continued.connect(_leave_shop)
+    hud.add_child(arsenal_menu)
 
 func _make_label(text_value: String, pos: Vector2, font_size: int, color: Color) -> Label:
     var label := Label.new()
@@ -293,12 +327,13 @@ func _begin_stage() -> void:
     dash_cooldown = 0.0
     bite_grace_left = 0.0
     combat.reset()
+    arsenal.reset()
     _clear_enemies()
     for i in range(2 + mini(current_stage, 3)):
         _spawn_stage_enemy()
     _update_hud()
     if current_stage == 1:
-        _show_toast("击杀猴群，靠近经验果拾取")
+        _show_toast("靠近拾取经验果和猴子肉")
     else:
         _show_toast("第 %d 局开始" % current_stage)
 
@@ -466,22 +501,29 @@ func _spawn_enemy(kind: String = "monkey") -> void:
 func _on_enemy_defeated(enemy: Enemy) -> void:
     stage_kills += 1
     total_kills += 1
-    var fruit := ExperienceFruit.new()
-    fruit.amount = 3 if enemy.kind == "gorilla" else 1
-    fruit.position = _clamp_to_arena(enemy.position)
-    add_child(fruit)
-    experience_fruits.append(fruit)
+    var amount := 3 if enemy.kind == "gorilla" else 1
+    _drop_pickup(Pickup.Kind.EXPERIENCE, amount, enemy.position - Vector2(10, 0))
+    _drop_pickup(Pickup.Kind.MONKEY_MEAT, amount, enemy.position + Vector2(10, 0))
 
-func _collect_experience() -> void:
+func _drop_pickup(kind: Pickup.Kind, amount: int, spot: Vector2) -> void:
+    var pickup := Pickup.new(kind, amount)
+    pickup.position = _clamp_to_arena(spot)
+    add_child(pickup)
+    pickups.append(pickup)
+
+func _collect_pickups() -> void:
     var radius := _pickup_range()
     var gained_levels := 0
-    for index in range(experience_fruits.size() - 1, -1, -1):
-        var fruit := experience_fruits[index]
-        if player.position.distance_squared_to(fruit.position) > radius * radius:
+    for index in range(pickups.size() - 1, -1, -1):
+        var pickup := pickups[index]
+        if player.position.distance_squared_to(pickup.position) > radius * radius:
             continue
-        experience_fruits.remove_at(index)
-        gained_levels += progression.gain_xp(fruit.amount)
-        fruit.queue_free()
+        pickups.remove_at(index)
+        if pickup.kind == Pickup.Kind.EXPERIENCE:
+            gained_levels += progression.gain_xp(pickup.amount)
+        else:
+            shop.meat += pickup.amount
+        pickup.queue_free()
     if gained_levels > 0:
         _show_toast("升到 %d 级 · 局末选择道具" % progression.level)
 
@@ -496,7 +538,7 @@ func _random_edge_position() -> Vector2:
     return Vector2(randf_range(ARENA_BOUNDS.position.x, ARENA_BOUNDS.end.x), ARENA_BOUNDS.end.y)
 
 func _detach_banana() -> void:
-    if attached_count <= 1 or reward_screen or game_over or round_complete:
+    if attached_count <= 1 or not _is_hunting():
         return
     attached_count -= 1
     var banana := DetachedBanana.new()
@@ -509,7 +551,7 @@ func _detach_banana() -> void:
     _show_toast("分离了一根香蕉：它会吸引附近敌人")
 
 func _recall_nearest_banana() -> void:
-    if reward_screen or game_over or round_complete:
+    if not _is_hunting():
         return
     if empty_slots <= 0:
         _show_toast("主串已满，没有可回收的挂载位")
@@ -549,7 +591,7 @@ func _finish_stage() -> void:
         return
     _clear_combat_field()
     if progression.pending_upgrades == 0:
-        _advance_stage()
+        _open_shop()
         return
     reward_screen = true
     stats_panel.hide()
@@ -598,17 +640,51 @@ func _choose_upgrade(item: UpgradeItem, upgrade_level: int) -> void:
         button.hide()
         button.queue_free()
     reward_buttons.clear()
-    combat.damage_bonus = progression.bonus(Stat.DAMAGE)
-    combat.attack_rate = progression.multiplier(Stat.ATTACK_SPEED)
-    combat.range_multiplier = progression.multiplier(Stat.SWING_RANGE)
-    if item.stat == Stat.CAPACITY:
-        capacity += item.amount
-        attached_count += item.amount
-    _update_stranded_state()
+    _apply_item_effects(item)
     _update_hud()
     if progression.pending_upgrades > 0:
         _show_upgrade_choices()
         return
+    _open_shop()
+
+func _apply_item_effects(item: UpgradeItem) -> void:
+    combat.damage_bonus = progression.bonus(Stat.DAMAGE)
+    combat.attack_rate = progression.multiplier(Stat.ATTACK_SPEED)
+    combat.range_multiplier = progression.multiplier(Stat.SWING_RANGE)
+    arsenal.damage_bonus = combat.damage_bonus
+    arsenal.attack_rate = combat.attack_rate
+    arsenal.range_multiplier = combat.range_multiplier
+    if item.stat == Stat.CAPACITY:
+        capacity += item.amount
+        attached_count += item.amount
+    _update_stranded_state()
+
+func _open_shop() -> void:
+    reward_screen = false
+    reward_overlay.hide()
+    reward_title.hide()
+    reward_subtitle.hide()
+    stats_panel.hide()
+    shop_screen = true
+    shop.open(stranded)
+    arsenal_menu.show_shop(current_stage, current_stage == ROUND_LENGTH, shop, arsenal)
+    _update_hud()
+
+func _buy_offer(offer: BananaShop.Offer) -> void:
+    if not shop_screen or not shop.buy(offer, arsenal, progression):
+        return
+    if offer.item != null:
+        _apply_item_effects(offer.item)
+    weapon_slots.show_loadout(arsenal)
+    arsenal_menu.refresh_shop(shop, arsenal)
+    _update_hud()
+
+func _leave_shop() -> void:
+    if not shop_screen:
+        return
+    shop_screen = false
+    shop.offers.clear()
+    arsenal_menu.hide()
     _advance_stage()
 
 func _advance_stage() -> void:
@@ -641,14 +717,15 @@ func _clear_enemies() -> void:
 func _clear_combat_field() -> void:
     player.modulate.a = 1.0
     combat.reset()
+    arsenal.reset()
     _clear_enemies()
     for peel in peels:
         if is_instance_valid(peel):
             peel.queue_free()
     peels.clear()
-    for fruit in experience_fruits:
-        fruit.queue_free()
-    experience_fruits.clear()
+    for pickup in pickups:
+        pickup.queue_free()
+    pickups.clear()
 
 func _end_run(reason: String) -> void:
     game_over = true
@@ -672,7 +749,7 @@ func _update_hud() -> void:
     var dash_status := "就绪" if dash_cooldown <= 0.0 else "%.1f 秒" % dash_cooldown
     if stranded:
         dash_status = "失联"
-    hunt_label.text = "本局击杀 %d\n冲刺 %s　·　香蕉皮 %d" % [stage_kills, dash_status, peel_charges]
+    hunt_label.text = "本局击杀 %d\n猴子肉 %d\n冲刺 %s　·　香蕉皮 %d" % [stage_kills, shop.meat, dash_status, peel_charges]
     var xp_needed := progression.xp_to_level()
     xp_label.text = "等级 %d    %d / %d XP" % [progression.level, progression.xp, xp_needed]
     xp_bar_fill.size = Vector2(XP_BAR_WIDTH * progression.xp / xp_needed, 7)
