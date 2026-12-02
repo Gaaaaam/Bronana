@@ -1,0 +1,26 @@
+extends Node2D
+
+var amount: int
+var age := 0.0
+
+func _init() -> void:
+    z_index = 4
+
+func _process(delta: float) -> void:
+    age += delta
+    queue_redraw()
+
+func _draw() -> void:
+    var radius := 11.0 if amount > 1 else 7.0
+    draw_set_transform(Vector2(0.0, 3.0), 0.0, Vector2(1.0, 0.35))
+    draw_circle(Vector2.ZERO, radius + 4.0, Color("#45302162"), true, -1.0, true)
+    draw_set_transform(Vector2(0.0, -4.0 + sin(age * 4.0) * 1.8))
+    draw_circle(Vector2.ZERO, radius + 4.0, Color("#55e7c74c"), true, -1.0, true)
+    var seed := PackedVector2Array([
+        Vector2(0.0, -1.2), Vector2(0.85, -0.1), Vector2(0.55, 0.74), Vector2(-0.55, 0.74), Vector2(-0.85, -0.1)
+    ])
+    seed = Transform2D(0.0, Vector2.ONE * radius, 0.0, Vector2.ZERO) * seed
+    draw_colored_polygon(seed, Color("#62dfad"))
+    seed.append(seed[0])
+    draw_polyline(seed, Color("#244639"), 2.3, true)
+    draw_line(Vector2(-radius * 0.23, -radius * 0.15), Vector2(0, -radius * 0.65), Color("#edffbc"), 2.0, true)

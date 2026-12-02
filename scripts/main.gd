@@ -6,6 +6,10 @@ const DetachedBanana = preload("res://scripts/entities/detached_banana.gd")
 const Peel = preload("res://scripts/entities/peel.gd")
 const BananaBunch = preload("res://scripts/entities/banana_bunch.gd")
 const HuntCombat = preload("res://scripts/hunt_combat.gd")
+const ExperienceFruit = preload("res://scripts/entities/experience_fruit.gd")
+const RunProgression = preload("res://scripts/progression/run_progression.gd")
+const UpgradeItem = preload("res://scripts/progression/upgrade_item.gd")
+const Stat = UpgradeItem.Stat
 
 const POISON_BANANA_TEXTURE: Texture2D = preload("res://assets/art/characters/banana_poison_bait_v1.png")
 const MONKEY_FRONT_SHEET: Texture2D = preload("res://assets/art/enemies/monkey_chaser_actions_front_v2.png")
@@ -22,10 +26,15 @@ const DASH_DURATION := 0.18
 const DASH_COOLDOWN := 1.15
 const DASH_SPEED := 770.0
 const BITE_GRACE := 0.85
+const BASE_MOVE_SPEED := 180.0
+const BASE_PICKUP_RANGE := 74.0
+const XP_BAR_WIDTH := 174.0
 
 var player: BananaBunch
 var combat: HuntCombat
+var progression := RunProgression.new()
 var enemies: Array[Enemy] = []
+var experience_fruits: Array[ExperienceFruit] = []
 var detached_bananas: Array[Node2D] = []
 var peels: Array[Node2D] = []
 
@@ -47,15 +56,12 @@ var empty_slots: int:
         return capacity - attached_count
 var peel_charges: int = 3
 var peel_cooldown: float = 0.0
-var next_stage_extra_peels := 0
 var dash_time := 0.0
 var dash_cooldown := 0.0
 var dash_direction := Vector2.ZERO
 var bite_grace_left := 0.0
-var target_goal: int = 5
 var stage_kills := 0
 var total_kills := 0
-var goal_completed: bool = false
 var stranded: bool = false
 var game_over: bool = false
 var reward_screen: bool = false
@@ -67,7 +73,12 @@ var banana_label: Label
 var mount_label: Label
 var timer_label: Label
 var stage_label: Label
-var goal_label: Label
+var hunt_label: Label
+var xp_label: Label
+var xp_bar_fill: ColorRect
+var pending_label: Label
+var stats_panel: ColorRect
+var stats_label: Label
 var toast_label: Label
 var toast_tween: Tween
 var reward_overlay: ColorRect
@@ -100,6 +111,7 @@ func _process(delta: float) -> void:
     _validate_resource_state()
     if not _is_hunting():
         return
+    _collect_experience()
     time_left -= delta
     peel_cooldown = maxf(0.0, peel_cooldown - delta)
     dash_time = maxf(0.0, dash_time - delta)
@@ -128,6 +140,8 @@ func _unhandled_input(event: InputEvent) -> void:
         _place_peel()
     elif event.keycode == KEY_E:
         _recall_nearest_banana()
+    elif event.keycode == KEY_TAB and _is_hunting():
+        stats_panel.visible = not stats_panel.visible
     elif event.keycode == KEY_R and (game_over or round_complete):
         get_tree().reload_current_scene()
 
@@ -189,14 +203,40 @@ func _create_ui() -> void:
     stage_label = _make_label("第 1 / 20 局", Vector2(870, 15), 20, Color("#FFF1C4"))
     hud.add_child(stage_label)
 
-    var goal_panel := ColorRect.new()
-    goal_panel.color = Color(0.18, 0.10, 0.05, 0.78)
-    goal_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-    goal_panel.position = Vector2(20, 77)
-    goal_panel.size = Vector2(236, 76)
-    hud.add_child(goal_panel)
-    goal_label = _make_label("", Vector2(34, 86), 16, Color("#FFE66A"))
-    hud.add_child(goal_label)
+    xp_label = _make_label("", Vector2(642, 8), 16, Color("#bdffde"))
+    hud.add_child(xp_label)
+    var xp_track := ColorRect.new()
+    xp_track.color = Color("#301e18")
+    xp_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    xp_track.position = Vector2(642, 35)
+    xp_track.size = Vector2(XP_BAR_WIDTH + 4.0, 11)
+    hud.add_child(xp_track)
+    xp_bar_fill = ColorRect.new()
+    xp_bar_fill.color = Color("#70e9b0")
+    xp_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    xp_bar_fill.position = Vector2(2, 2)
+    xp_track.add_child(xp_bar_fill)
+    pending_label = _make_label("", Vector2(1016, 17), 16, Color("#bdffde"))
+    hud.add_child(pending_label)
+
+    var hunt_panel := ColorRect.new()
+    hunt_panel.color = Color(0.18, 0.10, 0.05, 0.84)
+    hunt_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    hunt_panel.position = Vector2(20, 77)
+    hunt_panel.size = Vector2(214, 66)
+    hud.add_child(hunt_panel)
+    hunt_label = _make_label("", Vector2(34, 86), 16, Color("#FFE66A"))
+    hud.add_child(hunt_label)
+
+    stats_panel = ColorRect.new()
+    stats_panel.color = Color(0.18, 0.10, 0.05, 0.91)
+    stats_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    stats_panel.position = Vector2(906, 77)
+    stats_panel.size = Vector2(226, 198)
+    stats_panel.hide()
+    hud.add_child(stats_panel)
+    stats_label = _make_label("", Vector2(14, 11), 16, Color("#fff1c4"))
+    stats_panel.add_child(stats_label)
 
     var controls_strip := ColorRect.new()
     controls_strip.color = Color(0.22, 0.08, 0.03, 0.77)
@@ -204,7 +244,7 @@ func _create_ui() -> void:
     controls_strip.position = Vector2(0, 599)
     controls_strip.size = Vector2(ARENA_SIZE.x, 49)
     hud.add_child(controls_strip)
-    var hint_label := _make_label("WASD / 方向键 移动    左键 连斩    SHIFT 冲刺    SPACE 诱饵    Q 香蕉皮    E 回收", Vector2(0, 610), 16, Color("#FFF1C4"))
+    var hint_label := _make_label("WASD / 方向键 移动    左键 连斩    SHIFT 冲刺    SPACE 诱饵    Q 香蕉皮    E 回收    TAB 属性", Vector2(0, 610), 16, Color("#FFF1C4"))
     hint_label.size.x = ARENA_SIZE.x
     hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     hud.add_child(hint_label)
@@ -247,10 +287,7 @@ func _begin_stage() -> void:
     time_left = STAGE_TIME
     spawn_clock = 1.2
     stage_kills = 0
-    goal_completed = false
-    target_goal = 5 + mini(floori((current_stage - 1) / 3.0), 5)
-    peel_charges = 3 + next_stage_extra_peels
-    next_stage_extra_peels = 0
+    peel_charges = 3
     peel_cooldown = 0.0
     dash_time = 0.0
     dash_cooldown = 0.0
@@ -260,7 +297,10 @@ func _begin_stage() -> void:
     for i in range(2 + mini(current_stage, 3)):
         _spawn_stage_enemy()
     _update_hud()
-    _show_toast("撑过 %d 秒 · 击杀 %d 只可获额外奖励" % [int(STAGE_TIME), target_goal])
+    if current_stage == 1:
+        _show_toast("击杀猴群，靠近经验果拾取")
+    else:
+        _show_toast("第 %d 局开始" % current_stage)
 
 func _movement_input() -> Vector2:
     var input_vector := Vector2.ZERO
@@ -276,7 +316,7 @@ func _movement_input() -> Vector2:
 
 func _update_player(delta: float) -> void:
     var dash_step := minf(dash_time, delta)
-    var movement_speed := 99.0 if stranded else 180.0
+    var movement_speed := _walk_speed()
     player.position += dash_direction * DASH_SPEED * dash_step
     player.position += _movement_input() * movement_speed * (delta - dash_step)
     player.position = _clamp_to_arena(player.position)
@@ -285,6 +325,12 @@ func _update_player(delta: float) -> void:
 
 func _clamp_to_arena(point: Vector2) -> Vector2:
     return point.clamp(ARENA_BOUNDS.position, ARENA_BOUNDS.end)
+
+func _walk_speed() -> float:
+    return BASE_MOVE_SPEED * progression.multiplier(Stat.MOVE_SPEED) * (0.55 if stranded else 1.0)
+
+func _pickup_range() -> float:
+    return BASE_PICKUP_RANGE + progression.bonus(Stat.PICKUP_RANGE)
 
 func _update_world(delta: float) -> void:
     for enemy in enemies:
@@ -413,15 +459,31 @@ func _spawn_enemy(kind: String = "monkey") -> void:
         enemy.max_health += floori((current_stage - 1) / 3.0)
         enemy.health = enemy.max_health
     enemy.position = _random_edge_position()
-    enemy.defeated.connect(_on_enemy_defeated)
+    enemy.defeated.connect(_on_enemy_defeated.bind(enemy))
     add_child(enemy)
     enemies.append(enemy)
 
-func _on_enemy_defeated() -> void:
+func _on_enemy_defeated(enemy: Enemy) -> void:
     stage_kills += 1
     total_kills += 1
-    if stage_kills == target_goal:
-        _show_toast("额外奖励已达成")
+    var fruit := ExperienceFruit.new()
+    fruit.amount = 3 if enemy.kind == "gorilla" else 1
+    fruit.position = _clamp_to_arena(enemy.position)
+    add_child(fruit)
+    experience_fruits.append(fruit)
+
+func _collect_experience() -> void:
+    var radius := _pickup_range()
+    var gained_levels := 0
+    for index in range(experience_fruits.size() - 1, -1, -1):
+        var fruit := experience_fruits[index]
+        if player.position.distance_squared_to(fruit.position) > radius * radius:
+            continue
+        experience_fruits.remove_at(index)
+        gained_levels += progression.gain_xp(fruit.amount)
+        fruit.queue_free()
+    if gained_levels > 0:
+        _show_toast("升到 %d 级 · 局末选择道具" % progression.level)
 
 func _random_edge_position() -> Vector2:
     var side := randi_range(0, 3)
@@ -485,49 +547,37 @@ func _place_peel() -> void:
 func _finish_stage() -> void:
     if not _is_hunting():
         return
-    reward_screen = true
-    goal_completed = stage_kills >= target_goal
     _clear_combat_field()
+    if progression.pending_upgrades == 0:
+        _advance_stage()
+        return
+    reward_screen = true
+    stats_panel.hide()
     reward_overlay.visible = true
     reward_title.visible = true
     reward_subtitle.visible = true
-    reward_title.text = "第 %d 局完成" % current_stage
-    var bonus_text := "额外奖励需击杀 %d 只" % target_goal
-    if goal_completed:
-        bonus_text = "额外复育 1 根，满载时下局多 2 张香蕉皮"
-        if current_stage == ROUND_LENGTH:
-            bonus_text = "击杀达标，有空位可额外复育 1 根"
-    reward_subtitle.text = "本局击杀 %d 只　·　剩余香蕉 %d 根\n%s" % [stage_kills, attached_count + detached_bananas.size(), bonus_text]
-    _create_reward_buttons()
+    _show_upgrade_choices()
 
-func _create_reward_buttons() -> void:
-    for button in reward_buttons:
-        if is_instance_valid(button):
-            button.queue_free()
-    reward_buttons.clear()
-    var choices := [
-        ["复育香蕉", "填补一个空位" if empty_slots > 0 else "当前没有空位", "regrow"],
-        ["磨利刀锋", "+1 斩击伤害", "damage"],
-        ["加快出刀", "+12% 基础出刀速度", "attack_rate"]
-    ]
-    for i in range(choices.size()):
+func _show_upgrade_choices() -> void:
+    progression.roll_options(stranded)
+    var upgrade_level := progression.level - progression.pending_upgrades + 1
+    reward_title.text = "等级 %d · 选择一件道具" % upgrade_level
+    reward_subtitle.text = "第 %d 局完成　·　本局击杀 %d 只\n待选升级 %d 次" % [current_stage, stage_kills, progression.pending_upgrades]
+    for i in range(progression.options.size()):
+        var item := progression.options[i]
         var button := Button.new()
-        button.text = "%s\n%s" % [choices[i][0], choices[i][1]]
-        button.position = Vector2(250 + i * 225, 275)
-        button.size = Vector2(195, 92)
+        button.text = "%s\n%s" % [item.title, item.describe()]
+        button.position = Vector2(185 + i * 267, 270)
+        button.size = Vector2(248, 116)
         button.z_index = 2
-        button.add_theme_font_size_override("font_size", 16)
+        button.add_theme_font_size_override("font_size", 18)
         button.add_theme_color_override("font_color", Color("#fff1c4"))
         button.add_theme_color_override("font_hover_color", Color("#ffffff"))
         button.add_theme_color_override("font_pressed_color", Color("#ffffff"))
-        button.add_theme_color_override("font_disabled_color", Color("#b6a08a"))
-        button.add_theme_stylebox_override("normal", _reward_button_style(Color("#512b1b"), Color("#dfa95e")))
-        button.add_theme_stylebox_override("hover", _reward_button_style(Color("#734125"), Color("#ffe07d")))
-        button.add_theme_stylebox_override("pressed", _reward_button_style(Color("#3f2117"), Color("#ffe07d")))
-        button.add_theme_stylebox_override("disabled", _reward_button_style(Color("#2e2019"), Color("#705343")))
-        button.disabled = choices[i][2] == "regrow" and empty_slots <= 0
-        var action: String = choices[i][2]
-        button.pressed.connect(_choose_reward.bind(action))
+        button.add_theme_stylebox_override("normal", _reward_button_style(Color("#44251c").lerp(item.accent, 0.09), item.accent))
+        button.add_theme_stylebox_override("hover", _reward_button_style(Color("#683c29").lerp(item.accent, 0.15), item.accent.lightened(0.25)))
+        button.add_theme_stylebox_override("pressed", _reward_button_style(Color("#3f2117"), item.accent))
+        button.pressed.connect(_choose_upgrade.bind(item, upgrade_level))
         hud.add_child(button)
         reward_buttons.append(button)
 
@@ -539,26 +589,29 @@ func _reward_button_style(fill: Color, border: Color) -> StyleBoxFlat:
     style.set_corner_radius_all(9)
     return style
 
-func _choose_reward(action: String) -> void:
-    if not reward_screen:
+func _choose_upgrade(item: UpgradeItem, upgrade_level: int) -> void:
+    if not reward_screen or upgrade_level != progression.level - progression.pending_upgrades + 1:
+        return
+    if not progression.choose(item):
         return
     for button in reward_buttons:
-        if is_instance_valid(button):
-            button.queue_free()
+        button.hide()
+        button.queue_free()
     reward_buttons.clear()
-    if action == "regrow" and empty_slots > 0:
-        attached_count += 1
-        _show_toast("新的香蕉长出来了")
-    elif action == "damage":
-        combat.damage_bonus += 1
-    elif action == "attack_rate":
-        combat.attack_rate += 0.12
-    if goal_completed:
-        if empty_slots > 0:
-            attached_count += 1
-        elif current_stage < ROUND_LENGTH:
-            next_stage_extra_peels = 2
+    combat.damage_bonus = progression.bonus(Stat.DAMAGE)
+    combat.attack_rate = progression.multiplier(Stat.ATTACK_SPEED)
+    combat.range_multiplier = progression.multiplier(Stat.SWING_RANGE)
+    if item.stat == Stat.CAPACITY:
+        capacity += item.amount
+        attached_count += item.amount
     _update_stranded_state()
+    _update_hud()
+    if progression.pending_upgrades > 0:
+        _show_upgrade_choices()
+        return
+    _advance_stage()
+
+func _advance_stage() -> void:
     if current_stage >= ROUND_LENGTH:
         _update_hud()
         _finish_round()
@@ -577,7 +630,7 @@ func _finish_round() -> void:
     reward_title.visible = true
     reward_subtitle.visible = true
     reward_title.text = "果园猎杀完成"
-    reward_subtitle.text = "20 局全部存活　·　总击杀 %d 只\nR 重新开始" % total_kills
+    reward_subtitle.text = "20 局全部存活　·　等级 %d　·　总击杀 %d 只\nR 重新开始" % [progression.level, total_kills]
 
 func _clear_enemies() -> void:
     for enemy in enemies:
@@ -593,6 +646,9 @@ func _clear_combat_field() -> void:
         if is_instance_valid(peel):
             peel.queue_free()
     peels.clear()
+    for fruit in experience_fruits:
+        fruit.queue_free()
+    experience_fruits.clear()
 
 func _end_run(reason: String) -> void:
     game_over = true
@@ -600,7 +656,7 @@ func _end_run(reason: String) -> void:
     reward_title.visible = true
     reward_subtitle.visible = true
     reward_title.text = "猎杀失败"
-    reward_subtitle.text = "%s\n第 %d 局结束　·　总击杀 %d 只　·　R 重新开始" % [reason, current_stage, total_kills]
+    reward_subtitle.text = "%s\n第 %d 局结束　·　等级 %d　·　总击杀 %d 只　·　R 重新开始" % [reason, current_stage, progression.level, total_kills]
     _clear_combat_field()
     _update_hud()
 
@@ -616,7 +672,22 @@ func _update_hud() -> void:
     var dash_status := "就绪" if dash_cooldown <= 0.0 else "%.1f 秒" % dash_cooldown
     if stranded:
         dash_status = "失联"
-    goal_label.text = "击杀 %d / %d（额外奖励）\n冲刺 %s　·　香蕉皮 %d" % [stage_kills, target_goal, dash_status, peel_charges]
+    hunt_label.text = "本局击杀 %d\n冲刺 %s　·　香蕉皮 %d" % [stage_kills, dash_status, peel_charges]
+    var xp_needed := progression.xp_to_level()
+    xp_label.text = "等级 %d    %d / %d XP" % [progression.level, progression.xp, xp_needed]
+    xp_bar_fill.size = Vector2(XP_BAR_WIDTH * progression.xp / xp_needed, 7)
+    pending_label.text = "待选升级 %d" % progression.pending_upgrades
+    pending_label.visible = progression.pending_upgrades > 0 and not game_over
+    if stats_panel.visible:
+        stats_label.text = "\n".join([
+            "角色属性",
+            "斩击伤害   %d / %d" % [1 + combat.damage_bonus, 2 + combat.damage_bonus],
+            "出刀速度   %d%%" % (100 + progression.bonus(Stat.ATTACK_SPEED)),
+            "移动速度   %.0f" % _walk_speed(),
+            "斩击范围   %.0f / %.0f" % [HuntCombat.BASE_RANGE * combat.range_multiplier, HuntCombat.FINISHER_RANGE * combat.range_multiplier],
+            "挂载上限   %d" % capacity,
+            "经验拾取   %.0f" % _pickup_range(),
+        ])
 
 func _show_toast(message: String) -> void:
     if toast_label:

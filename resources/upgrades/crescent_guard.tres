@@ -1,0 +1,10 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/progression/upgrade_item.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+stat = 3
+title = "弯月护手"
+amount = 12
+accent = Color(0.94, 0.68, 0.45, 1)

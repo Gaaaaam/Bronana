@@ -48,9 +48,8 @@ func _run() -> void:
     game._update_world(Monkey.REACH_TIME + 0.01)
     game._resolve_interactions()
     _check(monkey.action == Monkey.Action.EAT and game.attached_count == 8 and game.empty_slots == 2, "same monkey and same strike now consume exactly one")
-    game._finish_stage()
-    game.reward_buttons[0].pressed.emit()
-    _check(game.attached_count == 9 and game.player.visible_fingers == 5 and game.player.touches_sweep(center + Vector2(-68, 8), center + Vector2(-68, 8) + direction * Monkey.PALM_REACH), "regrowth also restores the edible edge")
+    _press(KEY_E)
+    _check(game.attached_count == 9 and game.player.visible_fingers == 5 and game.player.touches_sweep(center + Vector2(-68, 8), center + Vector2(-68, 8) + direction * Monkey.PALM_REACH), "returning the last field banana restores the edible edge")
     game._clear_enemies()
     var tips := [Vector2(-52, 6), Vector2(52, 6), Vector2(-32, 30), Vector2(32, 30), Vector2(0, 38)]
     for attached in range(9, 0, -1):

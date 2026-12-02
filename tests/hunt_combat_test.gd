@@ -4,6 +4,7 @@ const Enemy := preload("res://scripts/entities/enemy.gd")
 const Monkey := preload("res://scripts/entities/chaser_monkey.gd")
 const Game := preload("res://scripts/main.gd")
 const SCENE := preload("res://scenes/main.tscn")
+const GRAFT_STRAP := preload("res://resources/upgrades/graft_strap.tres")
 
 var game: Game
 var failures := 0
@@ -51,7 +52,7 @@ func _run() -> void:
     await process_frame
     await process_frame
     var fresh := current_scene as Game
-    _check(is_instance_valid(fresh) and fresh.current_stage == 1 and not fresh.game_over and fresh.total_kills == 0, "R reloads the failed run from stage one")
+    _check(is_instance_valid(fresh) and fresh.current_stage == 1 and not fresh.game_over and fresh.total_kills == 0 and fresh.progression.level == 1 and fresh.capacity == 10, "R resets the failed run and all progression")
     if is_instance_valid(fresh):
         game = fresh
         game.set_process(false)
@@ -104,33 +105,35 @@ func _test_countdown() -> void:
     _spawn(Vector2(235, 0))
     game.time_left = 0.01
     game._process(0.02)
-    _check(game.reward_screen and game.stage_kills == 1 and not game.goal_completed, "surviving the timer clears the stage with enemies alive and kills below target")
-    game.reward_buttons[1].pressed.emit()
-    _check(game.current_stage == 2 and game.time_left == Game.STAGE_TIME and game.combat.damage_bonus == 1 and game.stage_kills == 0, "combat upgrade carries into a fresh timer")
+    _check(not game.reward_screen and game.current_stage == 2 and game.time_left == Game.STAGE_TIME and game.total_kills == 1, "surviving the timer clears the stage with enemies alive and no upgrade")
     game._clear_enemies()
     game._detach_banana()
     game.attached_count = 0
     game._update_stranded_state()
+    game.progression.gain_xp(game.progression.xp_to_level() - game.progression.xp)
     game.time_left = 0.01
     game._process(0.02)
     _check(game.reward_screen and not game.game_over and game.detached_bananas.size() == 1, "a detached survivor is enough to clear the timer")
-    game.reward_buttons[0].pressed.emit()
-    _check(game.current_stage == 3 and not game.stranded and game.attached_count == 1, "regrowth restores the stranded bunch")
+    var graft_index := game.progression.options.find(GRAFT_STRAP)
+    _check(graft_index >= 0, "a stranded bunch is offered the graft strap")
+    if graft_index >= 0:
+        game.reward_buttons[graft_index].pressed.emit()
+    _check(game.current_stage == 3 and not game.stranded and game.attached_count == 1 and game.capacity == 11, "the graft strap restores the stranded bunch")
 
 func _test_failure() -> void:
     game._clear_enemies()
+    game.progression.gain_xp(game.progression.xp_to_level())
     game._consume_banana(game.detached_bananas[0])
     game._consume_banana(game.player)
     game._process(0.02)
-    _check(game.game_over and not game.reward_screen and game.time_left > 0.0, "losing all bananas before zero ends the run")
+    _check(game.game_over and not game.reward_screen and game.reward_buttons.is_empty() and game.time_left > 0.0, "losing all bananas ends the run without redeeming pending upgrades")
 
 func _test_final_stage() -> void:
     game.current_stage = Game.ROUND_LENGTH
     game._begin_stage()
     game.time_left = 0.01
     game._process(0.02)
-    game.reward_buttons[2].pressed.emit()
-    _check(game.round_complete and not game.reward_screen and game.current_stage == Game.ROUND_LENGTH, "final countdown and reward complete the run")
+    _check(game.round_complete and not game.reward_screen and game.current_stage == Game.ROUND_LENGTH, "final countdown completes the run without a pending upgrade")
     var charges := game.peel_charges
     _press_key(KEY_Q)
     _check(game.peel_charges == charges and game.peels.is_empty(), "round completion blocks combat input")

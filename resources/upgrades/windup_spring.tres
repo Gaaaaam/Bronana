@@ -1,0 +1,10 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/progression/upgrade_item.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+stat = 1
+title = "回旋簧"
+amount = 12
+accent = Color(0.96, 0.77, 0.37, 1)

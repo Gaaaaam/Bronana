@@ -5,9 +5,12 @@ const COMBO_WINDOW := 0.78
 const SWING_TIME := 0.18
 const SWING_TINT := Color("#ffe07d")
 const FINISHER_TINT := Color("#ff7958")
+const BASE_RANGE := 103.0
+const FINISHER_RANGE := 123.0
 
 var damage_bonus := 0
 var attack_rate := 1.0
+var range_multiplier := 1.0
 var combo_step := 0
 var cooldown := 0.0
 var combo_time := 0.0
@@ -48,7 +51,7 @@ func swing(origin: Vector2, target: Vector2, enemies: Array[Enemy]) -> void:
     swing_time = SWING_TIME
     swing_origin = origin
     swing_angle = aim_direction.angle()
-    swing_range = 123.0 if finisher else 103.0
+    swing_range = (FINISHER_RANGE if finisher else BASE_RANGE) * range_multiplier
     swing_half_angle = 1.2 if finisher else 0.78
     swing_tint = FINISHER_TINT if finisher else SWING_TINT
     var damage := damage_bonus + (2 if finisher else 1)
