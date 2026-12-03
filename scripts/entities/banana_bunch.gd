@@ -50,7 +50,7 @@ func closest_fruit_point(origin: Vector2) -> Vector2:
     return to_global(best) if best.is_finite() else Vector2.INF
 
 ## Checks a world-space palm sweep against only the currently drawn fingers.
-func touches_sweep(origin: Vector2, tip: Vector2) -> bool:
+func touches_sweep(origin: Vector2, tip: Vector2, radius: float = 0.0) -> bool:
     var start := to_local(origin)
     var end := to_local(tip)
     for index in range(contours.size() - visible_fingers, contours.size()):
@@ -60,4 +60,8 @@ func touches_sweep(origin: Vector2, tip: Vector2) -> bool:
         for edge in polygon.size():
             if Geometry2D.segment_intersects_segment(start, end, polygon[edge - 1], polygon[edge]) != null:
                 return true
+            if radius > 0.0:
+                var closest := Geometry2D.get_closest_points_between_segments(start, end, polygon[edge - 1], polygon[edge])
+                if closest[0].distance_squared_to(closest[1]) <= radius * radius:
+                    return true
     return false

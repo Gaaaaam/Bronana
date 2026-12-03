@@ -51,5 +51,5 @@ func slip_from(origin: Vector2) -> bool:
 func can_eat() -> bool:
     return not is_dead and eat_cooldown <= 0.0
 
-func mark_eaten() -> void:
+func mark_eaten(_food_point: Vector2 = Vector2.INF) -> void:
     eat_cooldown = 1.25
