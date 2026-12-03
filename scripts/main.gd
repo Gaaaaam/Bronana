@@ -20,7 +20,7 @@ const Stat = UpgradeItem.Stat
 
 const POISON_BANANA_TEXTURE: Texture2D = preload("res://assets/art/characters/banana_poison_bait_v1.png")
 const MONKEY_FRONT_SHEET: Texture2D = preload("res://assets/art/enemies/monkey_chaser_actions_front_v2.png")
-const GORILLA_TEXTURE: Texture2D = preload("res://assets/art/enemies/gorilla_elite_v1.png")
+const Gorilla := preload("res://scripts/entities/gorilla.gd")
 const PEEL_TEXTURE: Texture2D = preload("res://assets/art/effects/banana_peel_trap_v1.png")
 const ARENA_TEXTURE: Texture2D = preload("res://assets/art/environments/orchard_arena_concept_v1.png")
 
@@ -376,11 +376,15 @@ func _update_world(delta: float) -> void:
     for enemy in enemies:
         if not is_instance_valid(enemy):
             continue
-        var destination := _get_enemy_target(enemy).position
+        var target := _get_enemy_target(enemy)
+        var destination := target.position
         if enemy is ChaserMonkey and enemy.is_fleeing:
             var away := player.position.direction_to(enemy.position)
             destination = _clamp_to_arena(enemy.position + away * 180.0)
-        enemy.tick(delta, destination)
+        if enemy is Gorilla:
+            enemy.advance(delta, destination, target == player, player.position if attached_count > 0 else Vector2.INF, ARENA_BOUNDS)
+        else:
+            enemy.tick(delta, destination)
         enemy.position = _clamp_to_arena(enemy.position)
     for banana in detached_bananas:
         if is_instance_valid(banana):
@@ -388,6 +392,22 @@ func _update_world(delta: float) -> void:
     for peel in peels:
         if is_instance_valid(peel):
             peel.tick(delta)
+
+func _clear_gorilla_lane(origin: Vector2, direction: Vector2) -> void:
+    var normal := direction.orthogonal()
+    for enemy in enemies:
+        if not enemy is ChaserMonkey:
+            continue
+        var offset := enemy.position - origin
+        var forward := direction.dot(offset)
+        var across := normal.dot(offset)
+        if forward < 0.0 or forward > Gorilla.CLEAR_LENGTH or absf(across) > Gorilla.CLEAR_HALF_WIDTH:
+            continue
+        var side := normal if across >= 0.0 else -normal
+        var destination := _clamp_to_arena(enemy.position + side * Gorilla.YIELD_DISTANCE)
+        if destination.distance_to(enemy.position) < Gorilla.CLEAR_HALF_WIDTH:
+            destination = _clamp_to_arena(enemy.position - side * Gorilla.YIELD_DISTANCE)
+        enemy.clear_lane(destination)
 
 func _get_enemy_target(enemy: Node2D) -> Node2D:
     var target: Node2D = player
@@ -408,7 +428,8 @@ func _resolve_interactions() -> void:
         for enemy in enemies:
             if not is_instance_valid(enemy):
                 continue
-            if enemy.position.distance_to(peel.position) <= peel.radius and enemy.slip_from(peel.position):
+            var touches: bool = enemy.touches_peel(peel.position, peel.radius) if enemy is Gorilla else enemy.position.distance_to(peel.position) <= peel.radius
+            if touches and enemy.slip_from(peel.position):
                 peel.queue_free()
                 peels.erase(peel)
                 break
@@ -417,15 +438,21 @@ func _resolve_interactions() -> void:
             continue
         if enemy is ChaserMonkey:
             _resolve_monkey_grab(enemy)
-        elif enemy.can_eat():
-            if _can_grab_player() and enemy.global_position.distance_to(player.closest_fruit_point(enemy.global_position)) <= GORILLA_CONTACT_DISTANCE:
+        elif enemy is Gorilla and enemy.sweep_from.is_finite():
+            if not enemy.spent and _can_grab_player() and player.touches_sweep(enemy.sweep_from, enemy.position, Gorilla.HIT_RADIUS):
+                enemy.spent = true
                 _consume_banana(player)
-                enemy.mark_eaten()
+        elif enemy.can_eat():
+            var fruit_point := player.closest_fruit_point(enemy.global_position) if _can_grab_player() else Vector2.INF
+            if enemy.global_position.distance_to(fruit_point) <= GORILLA_CONTACT_DISTANCE:
+                _consume_banana(player)
+                enemy.mark_eaten(to_local(fruit_point))
             else:
                 for banana in detached_bananas:
                     if enemy.position.distance_to(banana.position) <= 30.0:
+                        var bite_point := banana.position
                         _consume_banana(banana)
-                        enemy.mark_eaten()
+                        enemy.mark_eaten(bite_point)
                         break
     if attached_count <= 0 and detached_bananas.is_empty():
         _end_run("香蕉兄弟全部被吃掉了")
@@ -492,10 +519,11 @@ func _spawn_stage_enemy() -> void:
     _spawn_enemy("gorilla" if is_elite else "monkey")
 
 func _spawn_enemy(kind: String = "monkey") -> void:
-    var enemy: Enemy = ChaserMonkey.new() if kind == "monkey" else Enemy.new()
-    enemy.setup(kind, MONKEY_FRONT_SHEET if kind == "monkey" else GORILLA_TEXTURE)
+    var enemy: Enemy = ChaserMonkey.new() if kind == "monkey" else Gorilla.new()
+    enemy.setup(kind, MONKEY_FRONT_SHEET if kind == "monkey" else Gorilla.KEYS)
     enemy.speed += minf((current_stage - 1) * 0.8, 14.0)
     if kind == "gorilla":
+        (enemy as Gorilla).first_beat.connect(_clear_gorilla_lane)
         enemy.max_health += floori((current_stage - 1) / 3.0)
         enemy.health = enemy.max_health
     enemy.position = _random_edge_position()

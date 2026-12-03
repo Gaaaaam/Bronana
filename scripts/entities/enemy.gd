@@ -15,6 +15,7 @@ var is_defeated: bool:
     get:
         return health <= 0
 var sprite: Sprite2D
+var health_bar: Node2D
 
 ## Configures the enemy's starting stats and appearance.
 func setup(enemy_kind: String, texture: Texture2D) -> void:
@@ -26,6 +27,12 @@ func setup(enemy_kind: String, texture: Texture2D) -> void:
     sprite.texture = texture
     sprite.scale = Vector2.ONE * 0.085
     add_child(sprite)
+    if kind == "gorilla":
+        health_bar = Node2D.new()
+        health_bar.z_index = 1
+        health_bar.draw.connect(_draw_health_bar)
+        health_bar.hide()
+        add_child(health_bar)
     z_index = 4
 
 ## Advances recoils and movement toward the current target.
@@ -37,8 +44,8 @@ func tick(delta: float, target: Vector2) -> void:
     var direction := target - position
     if direction.length_squared() > 1.0:
         rotation = lerp_angle(rotation, direction.angle() + PI / 2.0, minf(delta * 5.0, 1.0))
-        if health < max_health:
-            queue_redraw()
+        if health_bar:
+            health_bar.rotation = -rotation
 
 ## Applies damage once and starts a recoil. Defeated enemies reject further hits.
 func take_damage(amount: int, direction: Vector2, force: float, duration: float) -> bool:
@@ -49,7 +56,9 @@ func take_damage(amount: int, direction: Vector2, force: float, duration: float)
     recoil_time = maxf(duration, 0.42) if is_defeated else duration
     flash_time = 0.12
     sprite.modulate = Color("#ff8061")
-    queue_redraw()
+    if health_bar:
+        health_bar.visible = not is_defeated and health < max_health
+        health_bar.queue_redraw()
     if is_defeated:
         defeated.emit()
     return true
@@ -78,17 +87,14 @@ func _advance_recoil(delta: float) -> bool:
         queue_free()
     return true
 
-func _draw() -> void:
-    if kind != "gorilla" or is_defeated or health == max_health:
-        return
-    draw_set_transform(Vector2.ZERO, -rotation)
-    draw_rect(Rect2(-23, -51, 46, 7), Color("#482519"))
-    draw_rect(Rect2(-21, -49, 42.0 * health / max_health, 3), Color("#ff8061"))
+func _draw_health_bar() -> void:
+    health_bar.draw_rect(Rect2(-23, 27, 46, 7), Color("#482519"))
+    health_bar.draw_rect(Rect2(-21, 29, 42.0 * health / max_health, 3), Color("#ff8061"))
 
 ## Returns whether the enemy can currently eat a banana.
 func can_eat() -> bool:
     return not is_defeated and recoil_time <= 0.0 and eat_cooldown <= 0.0
 
 ## Starts the recovery after a successful bite.
-func mark_eaten() -> void:
+func mark_eaten(_food_point: Vector2 = Vector2.INF) -> void:
     eat_cooldown = 1.25
