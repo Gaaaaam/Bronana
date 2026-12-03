@@ -1,6 +1,12 @@
 extends "res://scripts/entities/enemy.gd"
 
 const MonkeyPose = preload("res://scripts/entities/monkey_pose.gd")
+const Directions := preload("res://scripts/entities/enemy_direction.gd")
+const Shadow := preload("res://scripts/entities/leap_shadow.gd")
+const YIELD_TIME := 0.9
+const CROUCH_TIME := 0.065
+const FLIGHT_TIME := 0.31
+const LAND_TIME := 0.12
 const REACH_TIME := 0.2
 const PALM_REACH := 16.0
 const MEAL_TIME := 0.6
@@ -9,7 +15,7 @@ const FALL_TIME := 0.46
 const MISS_TIME := 0.16
 const CRAWL_FRAMES := [0, 1, 2, 1]
 enum Cell { STRIDE, PASSING, OPPOSITE_STRIDE, PIVOT, WINDUP, SNATCH, BITE, SKID, BELLY }
-enum Action { CRAWL, TURN, REACH, MISS, EAT, FALL }
+enum Action { CRAWL, TURN, REACH, MISS, EAT, FALL, YIELD_LANE }
 
 var action := Action.CRAWL
 var remaining := 0.0
@@ -21,6 +27,9 @@ var step_distance := 0.0
 var grab_target: Node2D
 var grab_direction := Vector2.DOWN
 var pose := MonkeyPose.new()
+var yield_origin := Vector2.ZERO
+var yield_target := Vector2.ZERO
+var hop_shadow := Shadow.new()
 
 ## Initializes the chaser with its approved front action sheet.
 func setup(enemy_kind: String, texture: Texture2D) -> void:
@@ -29,12 +38,18 @@ func setup(enemy_kind: String, texture: Texture2D) -> void:
     speed = 82.0
     pose.setup(texture)
     add_child(pose)
+    hop_shadow.hide()
+    add_child(hop_shadow)
     z_index = 4
 
 ## Advances locomotion or the active action. Grabs resolve after peel contacts.
 func tick(delta: float, target: Vector2) -> void:
     remaining = maxf(0.0, remaining - delta)
     match action:
+        Action.YIELD_LANE:
+            position = yield_origin.lerp(yield_target, _flight_fraction())
+            if remaining <= 0.0:
+                action = Action.CRAWL
         Action.CRAWL:
             _crawl(delta, target)
         Action.TURN:
@@ -53,11 +68,27 @@ func tick(delta: float, target: Vector2) -> void:
                 queue_free()
     _update_pose()
 
+## Releases an unresolved grab and clears the lane without damage or rewards.
+func clear_lane(destination: Vector2) -> void:
+    if is_dead or action == Action.FALL:
+        return
+    grab_target = null
+    yield_origin = position
+    yield_target = destination
+    facing = position.direction_to(destination)
+    heading = facing
+    action = Action.YIELD_LANE
+    remaining = YIELD_TIME
+    _update_pose()
+
+func _flight_fraction() -> float:
+    return clampf((YIELD_TIME - remaining - CROUCH_TIME) / FLIGHT_TIME, 0.0, 1.0)
+
 func _crawl(delta: float, target: Vector2) -> void:
     var direction := position.direction_to(target)
     if direction.is_zero_approx():
         return
-    var next_face := Vector2.RIGHT * signf(direction.x) if absf(direction.x) > absf(direction.y) else Vector2.DOWN * signf(direction.y)
+    var next_face := Directions.unit(Directions.view(direction))
     if heading == Vector2.ZERO:
         facing = next_face
     elif facing.dot(direction) < -0.35:
@@ -66,7 +97,7 @@ func _crawl(delta: float, target: Vector2) -> void:
         action = Action.TURN
         remaining = TURN_TIME
         return
-    elif next_face.dot(direction) > facing.dot(direction) + 0.14:
+    elif next_face.dot(direction) > facing.dot(direction) + 0.035:
         facing = next_face
     heading = direction
     var destination := position.move_toward(target, speed * delta)
@@ -110,6 +141,16 @@ func slip_from(_origin: Vector2) -> bool:
     return true
 
 func _update_pose() -> void:
+    if action == Action.YIELD_LANE:
+        var age := YIELD_TIME - remaining
+        if age < CROUCH_TIME + FLIGHT_TIME + LAND_TIME:
+            var flight := _flight_fraction()
+            var height_ratio := 4.0 * flight * (1.0 - flight)
+            var key := 0 if age < CROUCH_TIME else (1 if flight < 0.34 else (2 if flight < 0.88 else 3))
+            hop_shadow.show_at_height(21.0, height_ratio)
+            pose.show_hop(facing, key, 24.0 * height_ratio)
+            return
+    hop_shadow.hide()
     var direction := facing
     var cell: int = Cell.PASSING
     var offset := 0.0

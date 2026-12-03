@@ -77,6 +77,10 @@
 
 首版资源：[gorilla_elite_v1.png](../assets/art/enemies/gorilla_elite_v1.png)。
 
+小猴的追逐、抓取、进食和滑倒使用正、侧、背及[斜前](../assets/art/enemies/monkey_actions_diagonal_front_v1.png)、[斜后](../assets/art/enemies/monkey_actions_diagonal_back_v1.png)五个视角；侧面和斜面左右镜像，覆盖八向。[正侧背侧跳](../assets/art/enemies/monkey_yield_hop_v1.png)与[斜向侧跳](../assets/art/enemies/monkey_hop_diagonal_v1.png)均为屈膝、蹬地、收腿、撑地四帧。
+
+大猩猩的[步态和捶胸](../assets/art/enemies/gorilla_stride_beat_v2.png)、[接触进食](../assets/art/enemies/gorilla_eat_v1.png)及[滑倒](../assets/art/enemies/gorilla_fall_v1.png)各有八行，从正右起按顺时针排列。[正向直扑](../assets/art/enemies/gorilla_pounce_cardinal_v1.png)按上、下、右、左排列，与[四个斜向直扑](../assets/art/enemies/gorilla_pounce_v1.png)配套，每行依次为蓄力、后脚推出、双臂扑伸、前掌承重。正上看背、正下看脸，起跳高度由角色与地面投影的间距表现。八向只决定选帧，锁定路线和命中判定不吸附到八向。
+
 ## 道具和状态效果
 
 ### 香蕉皮
