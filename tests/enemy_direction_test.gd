@@ -24,12 +24,70 @@ func _check(ok: bool, label: String) -> void:
         push_error(label)
 
 func _run() -> void:
+    _test_gorilla_body_scale()
     for index in VECTORS.size():
         var direction: Vector2 = VECTORS[index].normalized()
         _check(Directions.view(direction.rotated(deg_to_rad(-21))) == BODY_ROWS[index] and Directions.view(direction.rotated(deg_to_rad(21))) == BODY_ROWS[index], "view cone around %s" % str(direction))
         _test_monkey(index, direction)
+        _test_carry_run(index, direction)
         _test_gorilla(index, direction)
     quit(int(failures > 0))
+
+func _test_gorilla_body_scale() -> void:
+    var gorilla := Gorilla.new()
+    root.add_child(gorilla)
+    gorilla.setup("gorilla", Gorilla.KEYS)
+    var ink_targets := {Gorilla.KEYS: [5300, 5300, 5300, 5300], Gorilla.EAT: [5500, 5500], Gorilla.FALL: [4750, 4300],
+        Gorilla.CARDINAL_POUNCE: [5350, 5100, 4900, 5350], Gorilla.POUNCE: [5350, 5100, 4900, 5350]}
+    for atlas: Texture2D in ink_targets:
+        var raw := Image.new()
+        if raw.load_png_from_buffer(FileAccess.get_file_as_bytes(atlas.resource_path)) != OK:
+            _check(false, "cannot read silhouette from " + atlas.resource_path)
+            continue
+        var rows := raw.get_height() / 144
+        var columns := raw.get_width() / 144
+        for key in columns:
+            var uniform := true
+            var grounded := true
+            for row in rows:
+                var ink := 0
+                var sole := 0
+                for vertical in 144:
+                    for horizontal in 144:
+                        if raw.get_pixel(key * 144 + horizontal, row * 144 + vertical).a8 >= 115:
+                            ink += 1
+                            sole = vertical + 1
+                gorilla._set_key(atlas, columns, rows, key, row)
+                var body := gorilla.sprite
+                var target: float = ink_targets[atlas][key]
+                uniform = uniform and absf(ink * body.scale.x * body.scale.y - target) < target * 0.035
+                grounded = grounded and absf(body.to_global(body.offset + Vector2(0, sole - 72)).y - 22.0) < 1.5
+            _check(uniform and grounded, "%s key %d: comparable silhouettes share the ground line" % [atlas.resource_path.get_file(), key])
+    gorilla.free()
+
+func _test_carry_run(index: int, direction: Vector2) -> void:
+    var monkey := Monkey.new()
+    root.add_child(monkey)
+    monkey.setup("monkey", FRONT)
+    var fruit := Monkey.Fruit.new()
+    root.add_child(fruit)
+    monkey.carry(fruit, direction * 80.0)
+    var keys: Array[int] = []
+    var aligned := true
+    for tick in 24:
+        monkey.tick(1.0 / 60.0, Vector2.ZERO)
+        var coords := monkey.pose.frame_coords
+        aligned = aligned and monkey.pose.texture == Pose.CARRY_RUN and coords.y == [4,3,2,1,0,1,2,3][index] and monkey.pose.flip_h == (direction.x < -0.1)
+        if keys.is_empty() or keys.back() != coords.x:
+            keys.append(coords.x)
+    _check(aligned and keys == [0, 1, 2, 3, 0], "carrying covers four distinct ground-distance keys in view %d" % index)
+    var frozen := monkey.pose.frame_coords
+    monkey.tick(0.0, Vector2.ZERO)
+    _check(monkey.pose.frame_coords == frozen and monkey.cargo == fruit and not fruit.visible, "no footfall without travel; only one visible fruit")
+    monkey.tick(1.0, Vector2.ZERO)
+    _check(monkey.action == Monkey.Action.FEED and monkey.pose.texture == Pose.CARRY, "feet stop running at the basket")
+    monkey.free()
+    fruit.free()
 
 func _test_monkey(index: int, direction: Vector2) -> void:
     var monkey := Monkey.new()
@@ -50,6 +108,8 @@ func _test_monkey(index: int, direction: Vector2) -> void:
     monkey.tick(0.20, target)
     var hop := Pose.DIAGONAL_HOP if index % 2 else Pose.HOP
     _check(monkey.pose.texture == hop and monkey.pose.frame_coords == Vector2i(2, HOP_ROWS[index]) and monkey.pose.flip_h == mirror, "airborne frame in view %s" % index)
+    _check(not monkey.slip_from(Vector2.ZERO), "peel misses airborne monkey in view %s" % index)
+    monkey.tick(0.20, target)
     monkey.slip_from(Vector2.ZERO)
     var skids := monkey.pose.texture == atlas and monkey.pose.frame == Monkey.Cell.SKID
     monkey.tick(0.30, target)
@@ -93,13 +153,13 @@ func _test_gorilla(index: int, direction: Vector2) -> void:
             break
     _check(correct and seen == [0,1,2,3] and gorilla.sprite.texture == Gorilla.KEYS and gorilla.sprite.frame_coords.y == row, "lock, pounce, impact and brake in view %s" % index)
     var impact := direction.orthogonal()
-    var impact_row := Directions.view(impact)
+    var impact_row := Directions.view(direction)
     _check(not gorilla.health_bar.visible, "full health hides overlay in view %s" % index)
     gorilla.slip_from(gorilla.position - impact)
     _check(gorilla.health_bar.is_visible_in_tree() and gorilla.health_bar.get_parent() == gorilla.sprite.get_parent() and gorilla.health_bar.z_index > gorilla.sprite.z_index, "wounded health bar draws in front of body in view %s" % index)
     var skids := gorilla.sprite.texture == Gorilla.FALL and gorilla.sprite.frame_coords == Vector2i(0, impact_row)
     gorilla.advance(0.42, target, true, target, BOUNDS)
-    _check(skids and gorilla.sprite.frame_coords == Vector2i(1, impact_row) and gorilla.facing.is_equal_approx(direction), "side impact controls both fall frames without redirecting the charge in view %s" % index)
+    _check(skids and gorilla.sprite.frame_coords == Vector2i(1, impact_row) and gorilla.facing.is_equal_approx(direction) and gorilla.slip_velocity.is_zero_approx(), "stationary trip keeps both fall frames in original view %s" % index)
     while not gorilla.is_dead:
         gorilla.advance(0.75, target, false, target, BOUNDS)
         gorilla.slip_from(gorilla.position - impact)

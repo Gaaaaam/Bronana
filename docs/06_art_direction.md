@@ -79,7 +79,7 @@
 
 小猴的追逐、抓取、进食和滑倒使用正、侧、背及[斜前](../assets/art/enemies/monkey_actions_diagonal_front_v1.png)、[斜后](../assets/art/enemies/monkey_actions_diagonal_back_v1.png)五个视角；侧面和斜面左右镜像，覆盖八向。[正侧背侧跳](../assets/art/enemies/monkey_yield_hop_v1.png)与[斜向侧跳](../assets/art/enemies/monkey_hop_diagonal_v1.png)均为屈膝、蹬地、收腿、撑地四帧。
 
-大猩猩的[步态和捶胸](../assets/art/enemies/gorilla_stride_beat_v2.png)、[接触进食](../assets/art/enemies/gorilla_eat_v1.png)及[滑倒](../assets/art/enemies/gorilla_fall_v1.png)各有八行，从正右起按顺时针排列。[正向直扑](../assets/art/enemies/gorilla_pounce_cardinal_v1.png)按上、下、右、左排列，与[四个斜向直扑](../assets/art/enemies/gorilla_pounce_v1.png)配套，每行依次为蓄力、后脚推出、双臂扑伸、前掌承重。正上看背、正下看脸，起跳高度由角色与地面投影的间距表现。八向只决定选帧，锁定路线和命中判定不吸附到八向。
+大猩猩的[步态和捶胸](../assets/art/enemies/gorilla_stride_beat_v2.png)、[接触进食](../assets/art/enemies/gorilla_eat_v1.png)及[滑倒](../assets/art/enemies/gorilla_fall_v1.png)各有八行，从正右起按顺时针排列。[正向直扑](../assets/art/enemies/gorilla_pounce_cardinal_v1.png)按上、下、右、左排列，与[四个斜向直扑](../assets/art/enemies/gorilla_pounce_v1.png)配套，每行依次为蓄力、后脚推出、双臂扑伸、前掌承重。正上看背、正下看脸，猩猩的直扑要贴近地面，肩臂前伸而不是高高跃起，使玩家能预判它全程可被皮打断。八向只决定选帧，锁定路线和命中判定不吸附到八向。
 
 ## 道具和状态效果
 
@@ -89,9 +89,9 @@
 
 首版资源：[banana_peel_trap_v1.png](../assets/art/effects/banana_peel_trap_v1.png)。
 
-### 特殊香蕉
+### 普通香蕉与特殊香蕉
 
-毒香蕉使用正常香蕉形状，加青绿色光晕和少量漂浮颗粒；状态颜色只占轮廓外围，不覆盖主体黄色，确保玩家仍能看出它是一根香蕉。
+普通香蕉分离和落地时复用[主串单根果肉](../assets/art/characters/bunch_finger.svg)；抱跑、侧跳和进食图集沿用金黄果身、浅黄高光、琥珀色暗面，不加特效。毒香蕉使用正常香蕉形状，加青绿色光晕和少量漂浮颗粒；状态颜色只占轮廓外围，不覆盖主体黄色，确保玩家仍能看出它是一根香蕉。
 
 首版资源：[banana_poison_bait_v1.png](../assets/art/characters/banana_poison_bait_v1.png)。
 
@@ -144,13 +144,19 @@ UI 图标首版使用简化矢量/程序形状制作，不使用图像生成素�
 | 资产 | 路径 | 用途 | 状态 |
 |---|---|---|---|
 | 香蕉串 | `assets/art/characters/bronana_bunch_v1.png` | 玩家主体 | 首版视觉资产 |
-| 毒香蕉 | `assets/art/characters/banana_poison_bait_v1.png` | 分离香蕉示例 | 首版视觉资产 |
+| 毒香蕉 | `assets/art/characters/banana_poison_bait_v1.png` | 特殊品种示例，不用于普通分离香蕉 | 首版视觉资产 |
 | 追逐猴 | `assets/art/source/monkey_chaser_views_v2.png` | 普通追逐猴造型与动作绘制参考 | 三向美术风格已采纳 |
 | 精英猩猩 | `assets/art/enemies/gorilla_elite_v1.png` | 大型敌人 | 首版视觉资产 |
 | 香蕉皮 | `assets/art/effects/banana_peel_trap_v1.png` | 核心陷阱 | 首版视觉资产 |
 | 果园场景参考 | `assets/art/environments/orchard_arena_concept_v1.png` | 环境视觉基准 | 概念参考 |
 
 ## 首版美术验收标准
+
+### Issue #1：搬运与侧甩
+
+[三格关键姿势稿](art_review/bowling_rescue_keys_v1.png)按「抱紧逃走 → 撞倒落蕉 → 肩拨侧甩」阅读。[抱蕉跑图集](../assets/art/enemies/monkey_carry_run_v2.png)按正、前斜、侧、后斜、背五行绘制，左右镜像补齐八向。四列依次是迈步、收膝、换脚迈步、换脚收膝；按实际前进距离播放，每 36 像素一个循环。支撑脚贴影子，不靠整张贴图起伏代替换脚；侧跳仍抱紧同一根黄香蕉，树下进食前低头收身。自行踩皮沿来向贴地滑；被撞小猴脸不掉头，肩先歪、顺着冲击踉跄倒地。侧甩则让猴身高于地面影子再落下。猩猩只有肩部随动，不旋转或推移逻辑身体。进食点用矮树桩和浅篮，与地面可捡的普通香蕉区分。关键姿势和进食点由 ImageGen 依现有果园角色风格制作。
+
+八向猩猩统一的是同一姿势的可见体量，不是外接框的宽高。图集每格为 144×144，以 alpha ≥ 115 的像素数估算可见面积，按目标面积与实测面积之比的平方根等比缩放。行走和捶胸目标为 5300 像素²；扑伸和趴倒允许轮廓收小。以格内 y=128 的脚底线为轴，不改碰撞、速度或锁定。换原画后重测各帧，不要直接拉宽斜向贴图。
 
 - 角色和道具即使缩小后仍可区分；
 - 香蕉串、猴子和猩猩的色彩和体量差异明显；

@@ -6,9 +6,12 @@ const DetachedBanana = preload("res://scripts/entities/detached_banana.gd")
 const Peel = preload("res://scripts/entities/peel.gd")
 const BananaBunch = preload("res://scripts/entities/banana_bunch.gd")
 
-const POISON_BANANA_TEXTURE: Texture2D = preload("res://assets/art/characters/banana_poison_bait_v1.png")
 const MONKEY_FRONT_SHEET: Texture2D = preload("res://assets/art/enemies/monkey_chaser_actions_front_v2.png")
 const Gorilla := preload("res://scripts/entities/gorilla.gd")
+const Bowling := preload("res://scripts/systems/bowling.gd")
+const STUMP := preload("res://assets/art/environments/feeding_stump_v1.png")
+const FEEDING_POINTS := [Vector2(192, 190), Vector2(960, 465)]
+var previous_positions := {}
 const PEEL_TEXTURE: Texture2D = preload("res://assets/art/effects/banana_peel_trap_v1.png")
 const ARENA_TEXTURE: Texture2D = preload("res://assets/art/environments/orchard_arena_concept_v1.png")
 
@@ -108,6 +111,14 @@ func _create_arena() -> void:
     background.scale = Vector2(0.689, 0.688)
     background.z_index = -20
     add_child(background)
+    for point: Vector2 in FEEDING_POINTS:
+        var stump := Sprite2D.new()
+        stump.texture = STUMP
+        stump.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+        stump.scale = Vector2.ONE * (78.0 / STUMP.get_height())
+        stump.position = point - Vector2(0, 29)
+        stump.z_index = -2
+        add_child(stump)
 
 func _create_player() -> void:
     player = BananaBunch.new()
@@ -213,8 +224,10 @@ func _update_player(delta: float) -> void:
     player.rotation = sin(Time.get_ticks_msec() * 0.004) * 0.025
 
 func _update_world(delta: float) -> void:
+    previous_positions.clear()
     for enemy in enemies:
         if is_instance_valid(enemy):
+            previous_positions[enemy] = enemy.position
             var target := _get_enemy_target(enemy)
             if enemy is Gorilla:
                 enemy.advance(delta, target.position, target == player, player.position if attached_count > 0 else Vector2.INF, ARENA_BOUNDS)
@@ -250,6 +263,8 @@ func _get_enemy_target(enemy: Node2D) -> Node2D:
     if attached_count <= 0:
         best_distance = INF
     for banana in detached_bananas:
+        if banana.carried:
+            continue
         var distance := enemy.position.distance_squared_to(banana.position)
         if distance < best_distance:
             target = banana
@@ -273,8 +288,11 @@ func _resolve_interactions() -> void:
                     peels.erase(peel)
                     _show_toast("滑倒！目标进度 %d / %d" % [goal_progress, target_goal])
                     break
+    for slider in enemies:
+        if slider is ChaserMonkey:
+            Bowling.resolve(slider, enemies, previous_positions, ARENA_BOUNDS)
     for enemy in enemies:
-        if not is_instance_valid(enemy):
+        if not is_instance_valid(enemy) or enemy.is_dead:
             continue
         if enemy is ChaserMonkey:
             _resolve_monkey_grab(enemy)
@@ -289,7 +307,7 @@ func _resolve_interactions() -> void:
                 enemy.mark_eaten(to_local(fruit_point))
             else:
                 for banana in detached_bananas:
-                    if enemy.position.distance_to(banana.position) <= 30.0:
+                    if not banana.carried and enemy.position.distance_to(banana.position) <= 30.0:
                         var bite_point := banana.position
                         _consume_banana(banana)
                         enemy.mark_eaten(bite_point)
@@ -299,6 +317,10 @@ func _resolve_interactions() -> void:
     _update_stranded_state()
 
 func _resolve_monkey_grab(monkey: ChaserMonkey) -> void:
+    if monkey.action == ChaserMonkey.Action.FEED and monkey.remaining <= 0.0 and monkey.cargo:
+        _consume_banana(monkey.release_cargo())
+        monkey.finish_grab(true)
+        return
     if monkey.palm_closed():
         var caught := false
         if is_instance_valid(monkey.grab_target):
@@ -309,6 +331,12 @@ func _resolve_monkey_grab(monkey: ChaserMonkey) -> void:
             else:
                 var offset := target.global_position - monkey.global_position
                 caught = detached_bananas.has(target) and offset.length() <= 30.0 and offset.dot(monkey.grab_direction) >= 0.0
+            if caught and target != player:
+                if not target.carried:
+                    monkey.carry(target, _feeding_destination(monkey.position))
+                    _show_toast("小猴抱走了香蕉！去树篮前拦它")
+                    return
+                caught = false
             if caught:
                 _consume_banana(target)
         monkey.finish_grab(caught)
@@ -330,6 +358,14 @@ func _consume_banana(target: Node2D) -> void:
         target.queue_free()
         _show_toast("分离香蕉被吃掉了")
 
+func _feeding_destination(point: Vector2) -> Vector2:
+    var near: Vector2 = FEEDING_POINTS[0]
+    var far: Vector2 = FEEDING_POINTS[1]
+    if point.distance_to(far) < point.distance_to(near):
+        near = FEEDING_POINTS[1]
+        far = FEEDING_POINTS[0]
+    return near if point.distance_to(near) >= 135.0 else far
+
 func _update_stranded_state() -> void:
     stranded = attached_count <= 0 and not detached_bananas.is_empty()
 
@@ -340,6 +376,9 @@ func _validate_resource_state() -> void:
         push_error("Banana resource invariant failed: attached=%d detached=%d empty=%d capacity=%d" % [attached_count, detached_bananas.size(), empty_slots, capacity])
 func _cleanup_entities() -> void:
     for enemy in enemies.duplicate():
+        if is_instance_valid(enemy) and enemy is ChaserMonkey and enemy.action == ChaserMonkey.Action.FALL and enemy.remaining <= 0.0:
+            enemy.is_dead = true
+            enemy.queue_free()
         if not is_instance_valid(enemy) or enemy.is_dead:
             enemies.erase(enemy)
     for peel in peels.duplicate():
@@ -374,7 +413,7 @@ func _detach_banana() -> void:
         return
     attached_count -= 1
     var banana := DetachedBanana.new()
-    banana.setup(POISON_BANANA_TEXTURE)
+    banana.setup(BananaBunch.FINGER)
     var angle := randf_range(0.0, TAU)
     banana.position = player.position + Vector2(cos(angle), sin(angle)) * 96.0
     banana.position.x = clampf(banana.position.x, ARENA_BOUNDS.position.x, ARENA_BOUNDS.end.x)
@@ -392,7 +431,7 @@ func _recall_nearest_banana() -> void:
     var nearest: Node2D = null
     var nearest_distance := 145.0
     for banana in detached_bananas:
-        if not is_instance_valid(banana):
+        if not is_instance_valid(banana) or banana.carried:
             continue
         var distance := player.position.distance_to(banana.position)
         if distance <= nearest_distance:
@@ -497,6 +536,8 @@ func _finish_round() -> void:
 func _clear_enemies() -> void:
     for enemy in enemies:
         if is_instance_valid(enemy):
+            if enemy is ChaserMonkey:
+                enemy.release_cargo()
             enemy.queue_free()
     enemies.clear()
 

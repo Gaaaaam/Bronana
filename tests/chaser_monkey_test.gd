@@ -62,7 +62,12 @@ func _run() -> void:
     game._resolve_interactions()
     game._update_world(0.21)
     game._resolve_interactions()
-    _check(m.action == Monkey.Action.EAT and game.detached_bananas.is_empty() and game.empty_slots == 2, "detached loss on closure")
+    _check(m.action == Monkey.Action.CARRY and game.detached_bananas == [m.cargo] and game.empty_slots == 2, "ground grab secures a live field banana on closure")
+    m.position = m.feeding_point
+    game._update_world(0.01)
+    game._update_world(Monkey.MEAL_TIME)
+    game._resolve_interactions()
+    _check(m.action == Monkey.Action.EAT and game.detached_bananas.is_empty(), "completed meal consumes cargo once")
     game._update_world(0.61)
     m.position = center - Vector2(32, 0)
     game._update_world(0.01)

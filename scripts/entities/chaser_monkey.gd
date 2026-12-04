@@ -15,7 +15,51 @@ const FALL_TIME := 0.46
 const MISS_TIME := 0.16
 const CRAWL_FRAMES := [0, 1, 2, 1]
 enum Cell { STRIDE, PASSING, OPPOSITE_STRIDE, PIVOT, WINDUP, SNATCH, BITE, SKID, BELLY }
-enum Action { CRAWL, TURN, REACH, MISS, EAT, FALL, YIELD_LANE }
+enum Action { CRAWL, TURN, REACH, MISS, EAT, FALL, YIELD_LANE, CARRY, FEED, TOSSED }
+
+const Fruit := preload("res://scripts/entities/detached_banana.gd")
+const TOSS_TIME := 0.42
+var cargo: Fruit
+var feeding_point := Vector2.ZERO
+var bowling := false
+var fall_facing := Vector2.DOWN
+var impact_direction := Vector2.ZERO
+var slide_from := Vector2.ZERO
+var toss_end := Vector2.ZERO
+
+## Secures the existing ground fruit; it stays in the world resource count.
+func carry(fruit: Fruit, destination: Vector2) -> void:
+    cargo = fruit
+    feeding_point = destination
+    fruit.set_carried(true, position)
+    grab_target = null
+    action = Action.CARRY
+    step_distance = 0.0
+    _update_pose()
+
+## Detaches the same individual for recovery, stage cleanup or meal settlement.
+func release_cargo() -> Fruit:
+    var fruit := cargo
+    cargo = null
+    if fruit:
+        fruit.set_carried(false, position)
+    return fruit
+
+## A secondary impact opens the lane but cannot launch another bowling collision.
+func knocked_down(direction: Vector2) -> void:
+    if can_be_bowled():
+        impact_direction = direction.normalized()
+        _fall(impact_direction * 95.0, false)
+
+## Flies to the bounded lateral endpoint; no further contact is generated.
+func tossed(destination: Vector2) -> void:
+    bowling = false
+    slide_from = position
+    toss_end = destination
+    facing = position.direction_to(destination)
+    action = Action.TOSSED
+    remaining = TOSS_TIME
+    _update_pose()
 
 var action := Action.CRAWL
 var remaining := 0.0
@@ -44,12 +88,29 @@ func setup(enemy_kind: String, texture: Texture2D) -> void:
 
 ## Advances locomotion or the active action. Grabs resolve after peel contacts.
 func tick(delta: float, target: Vector2) -> void:
+    var before := position
+    var slide_step := minf(delta, remaining)
     remaining = maxf(0.0, remaining - delta)
     match action:
+        Action.CARRY:
+            heading = position.direction_to(feeding_point)
+            if not heading.is_zero_approx():
+                facing = heading
+            var next := position.move_toward(feeding_point, speed * 1.35 * delta)
+            step_distance += position.distance_to(next)
+            position = next
+            if position.is_equal_approx(feeding_point):
+                action = Action.FEED
+                remaining = MEAL_TIME
+        Action.TOSSED:
+            position = slide_from.lerp(toss_end, 1.0 - remaining / TOSS_TIME)
+            if remaining <= 0.0:
+                is_dead = true
+                queue_free()
         Action.YIELD_LANE:
             position = yield_origin.lerp(yield_target, _flight_fraction())
             if remaining <= 0.0:
-                action = Action.CRAWL
+                action = Action.CARRY if cargo else Action.CRAWL
         Action.CRAWL:
             _crawl(delta, target)
         Action.TURN:
@@ -61,16 +122,16 @@ func tick(delta: float, target: Vector2) -> void:
             if remaining <= 0.0:
                 action = Action.CRAWL
         Action.FALL:
-            position += slip_velocity * delta
-            slip_velocity = slip_velocity.move_toward(Vector2.ZERO, 580.0 * delta)
-            if remaining <= 0.0:
-                is_dead = true
-                queue_free()
+            slide_from = position
+            var next_velocity := slip_velocity.move_toward(Vector2.ZERO, 500.0 * slide_step)
+            position += (slip_velocity + next_velocity) * 0.5 * minf(slide_step, slip_velocity.length() / 500.0)
+            slip_velocity = next_velocity
+    ground_velocity = (position - before) / delta if delta > 0.0 else Vector2.ZERO
     _update_pose()
 
 ## Releases an unresolved grab and clears the lane without damage or rewards.
 func clear_lane(destination: Vector2) -> void:
-    if is_dead or action == Action.FALL:
+    if is_dead or action in [Action.FALL, Action.TOSSED, Action.YIELD_LANE]:
         return
     grab_target = null
     yield_origin = position
@@ -83,6 +144,10 @@ func clear_lane(destination: Vector2) -> void:
 
 func _flight_fraction() -> float:
     return clampf((YIELD_TIME - remaining - CROUCH_TIME) / FLIGHT_TIME, 0.0, 1.0)
+
+## The hop only clears a bowling slide while the monkey is actually airborne.
+func can_be_bowled() -> bool:
+    return not is_dead and action not in [Action.FALL, Action.TOSSED] and not (action == Action.YIELD_LANE and _flight_fraction() > 0.0 and _flight_fraction() < 1.0)
 
 func _crawl(delta: float, target: Vector2) -> void:
     var direction := position.direction_to(target)
@@ -131,16 +196,54 @@ func finish_grab(caught: bool) -> void:
 
 ## Interrupts a grab and keeps the fallen monkey visible until its slide ends.
 func slip_from(_origin: Vector2) -> bool:
-    if action == Action.FALL or is_dead:
+    if not can_be_bowled():
         return false
+    var rolling := action in [Action.CRAWL, Action.CARRY] and not ground_velocity.is_zero_approx()
+    var velocity := ground_velocity.normalized() * 325.0 if rolling else Vector2.ZERO
+    if action == Action.REACH:
+        velocity = grab_direction * 45.0
+    _fall(velocity, rolling)
+    return true
+
+func _fall(velocity: Vector2, rolls: bool) -> void:
+    fall_facing = grab_direction if action in [Action.REACH, Action.MISS, Action.EAT] else facing
+    if rolls:
+        fall_facing = velocity.normalized()
+    release_cargo()
+    bowling = rolls
+    slide_from = position
     grab_target = null
     action = Action.FALL
     remaining = FALL_TIME
-    slip_velocity = (heading if heading != Vector2.ZERO else facing) * 195.0
+    slip_velocity = velocity
     _update_pose()
-    return true
 
 func _update_pose() -> void:
+    pose.rotation = 0.0
+    if cargo:
+        cargo.position = position
+        if action == Action.CARRY:
+            hop_shadow.show_at_height(19.0, 0.0)
+            pose.show_carry_run(facing, step_distance)
+            return
+        var height := 0.0
+        var stride := 0
+        if action == Action.YIELD_LANE:
+            var flight := _flight_fraction()
+            height = 4.0 * flight * (1.0 - flight)
+            stride = int(flight < 0.5)
+        elif action == Action.FEED:
+            pose.rotation = 0.12 * sin((1.0 - remaining / MEAL_TIME) * TAU)
+        hop_shadow.show_at_height(19.0, height)
+        pose.show_carry(facing, stride, height * 24.0)
+        return
+    if action == Action.TOSSED:
+        var flight := 1.0 - remaining / TOSS_TIME
+        var height := 4.0 * flight * (1.0 - flight)
+        hop_shadow.show_at_height(20.0, height)
+        pose.show_pose(facing, Cell.SKID if flight < 0.55 else Cell.BELLY, -38.0 * height)
+        pose.rotation = signf(facing.x + 0.01) * sin(PI * flight) * 0.85
+        return
     if action == Action.YIELD_LANE:
         var age := YIELD_TIME - remaining
         if age < CROUCH_TIME + FLIGHT_TIME + LAND_TIME:
@@ -170,6 +273,14 @@ func _update_pose() -> void:
             cell = Cell.BITE
             offset = sin((1.0 - remaining / MEAL_TIME) * TAU * 2.0) * 0.7
         Action.FALL:
-            direction = heading if heading != Vector2.ZERO else facing
+            direction = fall_facing
+            if not impact_direction.is_zero_approx():
+                var progress := 1.0 - remaining / FALL_TIME
+                var recoil := sin(PI * minf(progress / 0.66, 1.0))
+                cell = Cell.PIVOT if progress < 0.48 else Cell.BELLY
+                pose.show_pose(direction, cell, -6.0 * recoil)
+                pose.rotation = impact_direction.x * (0.3 + 0.65 * recoil)
+                pose.scale.y *= 1.0 - 0.22 * absf(impact_direction.y) * (1.0 - progress)
+                return
             cell = Cell.SKID if remaining > FALL_TIME * 0.60 else Cell.BELLY
     pose.show_pose(direction, cell, offset)
