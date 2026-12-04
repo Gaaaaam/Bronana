@@ -67,8 +67,9 @@ func _test_motion_poses() -> void:
     _check(monkey.position.is_equal_approx(target) and not monkey.hop_shadow.visible and monkey.pose.texture != monkey.pose.HOP and monkey.pose.hframes == 3, "side hop lands at its assigned spot and restores normal atlas")
     monkey.clear_lane(origin)
     monkey.tick(0.2, origin)
-    monkey.slip_from(monkey.position)
-    _check(not monkey.hop_shadow.visible and monkey.pose.texture != monkey.pose.HOP and monkey.action == Monkey.Action.FALL, "fall interrupts the airborne pose and shadow immediately")
+    _check(not monkey.slip_from(monkey.position) and monkey.hop_shadow.visible, "airborne monkey clears ground peel")
+    monkey.tick(0.20, origin)
+    _check(monkey.slip_from(monkey.position) and not monkey.hop_shadow.visible and monkey.action == Monkey.Action.FALL, "peel at landing interrupts yield")
     var other := _monkey(Vector2(60, 0))
     other.clear_lane(other.position + Vector2(-40, -75))
     other.tick(0.13, origin)
@@ -90,7 +91,7 @@ func _test_motion_poses() -> void:
                 highest = maxf(highest, -34.0 - elite.sprite.position.y)
             if elite.phase == Gorilla.Phase.BRAKE and elite.elapsed > 0.22:
                 break
-        _check(rows_match and keys == [0, 1, 2, 3] and highest > 18.0 and not elite.ground_shadow.visible and elite.sprite.texture == Gorilla.KEYS, "pounce row %s plays all four distinct frames then returns to brake" % row)
+        _check(rows_match and keys == [0, 1, 2, 3] and highest > 5.0 and highest < 8.0 and not elite.ground_shadow.visible and elite.sprite.texture == Gorilla.KEYS, "low pounce row %s plays all four frames then returns to brake" % row)
 
 func _test_interrupted_meal() -> void:
     _fresh(Vector2(-125, 0))
@@ -101,7 +102,7 @@ func _test_interrupted_meal() -> void:
     game._process(0.16)
     _check(game.detached_bananas.is_empty() and elite.position == origin and elite.facing == Vector2.LEFT and elite.sprite.texture == Gorilla.EAT, "real bait bite stays planted and ignores the bunch behind it")
     elite.slip_from(elite.position + Vector2.DOWN)
-    _check(elite.sprite.texture == Gorilla.FALL and elite.slip_velocity.y < 0.0 and elite.meal_pose_left == 0.0, "a side trip interrupts the meal immediately")
+    _check(elite.sprite.texture == Gorilla.FALL and elite.slip_velocity.is_zero_approx() and elite.meal_pose_left == 0.0, "trip interrupts stationary meal without sideways launch")
     _until(Gorilla.Phase.CHASE)
     game._process(STEP)
     _check(elite.sprite.texture == Gorilla.KEYS and elite.facing.dot(elite.position.direction_to(game.player.position)) > 0.99 and game.attached_count == 9, "recovery acquires the new target without replaying or refunding the meal")
@@ -116,7 +117,7 @@ func _run() -> void:
     var initial := near.position
     near.begin_grab(game.player, game.player.position)
     var far := _monkey(normal * 150.0)
-    var down := _monkey(forward * 50.0)
+    var down := _monkey(forward * 140.0 + normal * 45.0)
     down.slip_from(elite.position)
     var eaten := _monkey(forward * 84.0 - normal * 19.0)
     game._consume_banana(game.player)

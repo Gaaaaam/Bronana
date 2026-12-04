@@ -5,6 +5,7 @@ var speed: float = 85.0
 var health: int = 2
 var eat_cooldown: float = 0.0
 var slip_velocity: Vector2 = Vector2.ZERO
+var ground_velocity := Vector2.ZERO
 var slip_timer: float = 0.0
 var is_dead: bool = false
 var sprite: Sprite2D
@@ -20,6 +21,7 @@ func setup(enemy_kind: String, texture: Texture2D) -> void:
     z_index = 4
 
 func tick(delta: float, target: Vector2) -> void:
+    ground_velocity = Vector2.ZERO
     if is_dead:
         return
     eat_cooldown = maxf(0.0, eat_cooldown - delta)
@@ -29,18 +31,18 @@ func tick(delta: float, target: Vector2) -> void:
         slip_timer -= delta
         rotation += 7.0 * delta
     else:
+        var before := position
         position = position.move_toward(target, speed * delta)
+        if delta > 0.0:
+            ground_velocity = (position - before) / delta
         var direction := target - position
         if direction.length_squared() > 1.0:
             rotation = lerp_angle(rotation, direction.angle() + PI / 2.0, delta * 5.0)
 
-func slip_from(origin: Vector2) -> bool:
+func slip_from(_origin: Vector2) -> bool:
     if is_dead or slip_timer > 0.0:
         return false
-    var direction := (position - origin).normalized()
-    if direction == Vector2.ZERO:
-        direction = Vector2.RIGHT
-    slip_velocity = direction * (420.0 if kind == "monkey" else 280.0)
+    slip_velocity = (ground_velocity * 1.6).limit_length(320.0)
     slip_timer = 0.72
     health -= 1
     if health <= 0:

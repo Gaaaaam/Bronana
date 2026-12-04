@@ -10,9 +10,16 @@ const BOUNDS := Rect2(-500, -500, 1000, 1000)
 var gorillas: Array[Gorilla] = []
 var monkeys: Array[Monkey] = []
 var age := 0.0
+var compare_gaits := true
 
 func _ready() -> void:
     _restart()
+
+func _unhandled_key_input(event: InputEvent) -> void:
+    if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE:
+        compare_gaits = not compare_gaits
+        _restart()
+        queue_redraw()
 
 func _restart() -> void:
     for carrier in get_children():
@@ -34,16 +41,21 @@ func _restart() -> void:
             carrier.add_child(unit)
         _place(index)
         var direction := Directions.unit((index + Directions.View.N) % 8)
+        if compare_gaits:
+            var fruit := Monkey.Fruit.new()
+            monkey.get_parent().add_child(fruit)
+            monkey.carry(fruit, direction * 600.0)
         gorilla.advance(0.0, direction * 195.0, false, direction * 195.0, BOUNDS)
         monkey.tick(0.0, direction * 280.0)
 
 func _place(index: int) -> void:
     var origin := Vector2(12 + 285 * (index % 4), 81 + 265 * floori(index / 4.0))
     var gorilla := gorillas[index]
-    gorilla.get_parent().position = origin + Vector2(83, 155) - gorilla.position * 0.91
+    var follow := 1.0 if compare_gaits else 0.91
+    gorilla.get_parent().position = origin + Vector2(83, 155) - gorilla.position * follow
     if is_instance_valid(monkeys[index]):
         var monkey := monkeys[index]
-        monkey.get_parent().position = origin + Vector2(208, 155) - monkey.position * 0.91
+        monkey.get_parent().position = origin + Vector2(208, 155) - monkey.position * follow
 
 func _process(delta: float) -> void:
     var previous := age
@@ -55,6 +67,11 @@ func _process(delta: float) -> void:
         var direction := Directions.unit((index + Directions.View.N) % 8)
         var gorilla := gorillas[index]
         var target := direction * 195.0
+        if compare_gaits:
+            gorilla.advance(delta, direction * 600.0, false, target, BOUNDS)
+            monkeys[index].tick(delta, Vector2.ZERO)
+            _place(index)
+            continue
         gorilla.advance(delta, target, age >= 0.70, target, BOUNDS)
         if not is_instance_valid(monkeys[index]):
             _place(index)
@@ -76,7 +93,8 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
     draw_rect(Rect2(0, 0, 1152, 648), Color("30282d"))
-    draw_string(ThemeDB.fallback_font, Vector2(22, 47), "敌人八向检视    /    大猩猩：追逐 → 捶胸 → 扑击    ·    小猴：追逐 → 抓取 → 侧跳", HORIZONTAL_ALIGNMENT_LEFT, -1, 23, Color("fff1c4"))
+    var caption := "猩猩体量 · 小猴抱蕉跑" if compare_gaits else "猩猩：追逐 → 捶胸 → 扑击    ·    小猴：追逐 → 抓取 → 侧跳"
+    draw_string(ThemeDB.fallback_font, Vector2(22, 47), "八向检视   /   " + caption + "      [Space] 切换", HORIZONTAL_ALIGNMENT_LEFT, -1, 23, Color("fff1c4"))
     for index in 8:
         var origin := Vector2(12 + 285 * (index % 4), 81 + 265 * floori(index / 4.0))
         draw_rect(Rect2(origin, Vector2(274, 246)), Color("e5b67c"))
